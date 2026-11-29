@@ -14,7 +14,7 @@ import hmac
 import hashlib
 from datetime import datetime, timedelta
 
-st.set_page_config(page_title="Pro Quant V26.3 - True Deficit Recovery + Dual-Mode Hybrid", layout="wide")
+st.set_page_config(page_title="Pro Quant V27.0 - Signal-to-Signal + AI Lot Brain (Up to 20x) + Delta Demo", layout="wide")
 
 def clean_html(raw_html: str) -> str:
     """Strips leading spaces so Streamlit renders pure HTML/SVG inside a single slot without ghost boxes"""
@@ -48,12 +48,12 @@ st.markdown(clean_html("""
 .stat-row { display: flex; justify-content: space-between; font-size: 13px; padding: 4px 0; border-bottom: 1px dashed #1f2937; }
 .chart-box { background: #0c1220; border: 1px solid #334155; border-top: 3px solid #38bdf8; border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
 .history-panel { background: #111827; border: 1px solid #334155; border-top: 3px solid #22c55e; border-radius: 10px; padding: 12px 14px; height: 360px; overflow-y: auto; }
-.brick-panel { background: #111827; border: 1px solid #334155; border-top: 3px solid #facc15; border-radius: 10px; padding: 12px 14px; height: auto; }
+.brick-panel { background: #111827; border: 1px solid #334155; border-top: 3px solid #c084fc; border-radius: 10px; padding: 12px 14px; height: auto; }
 .item-card { background: #090d16; border: 1px solid #1f2937; padding: 10px 12px; border-radius: 7px; margin-bottom: 8px; font-size: 12.5px; line-height: 1.5; }
 .ic-bull { border-left: 4px solid #22c55e; }
 .ic-bear { border-left: 4px solid #ef4444; }
 .ic-warn { border-left: 4px solid #facc15; }
-.ic-active-stage { background: #172554; border: 1px solid #38bdf8; border-left: 5px solid #facc15; }
+.ic-ai { border-left: 4px solid #c084fc; }
 div.stButton > button { background-color: #1e293b !important; color: #f8fafc !important; border: 1px solid #38bdf8 !important; border-radius: 7px !important; font-weight: 700 !important; width: 100%; margin-top: 2px; }
 div.stButton > button:hover { background-color: #38bdf8 !important; color: #090d16 !important; }
 div[data-baseweb="input"] > div { background-color: #1e293b !important; color: #facc15 !important; border: 1px solid #facc15 !important; border-radius: 7px !important; font-weight: 800 !important; }
@@ -62,18 +62,21 @@ input[type="number"] { color: #facc15 !important; font-weight: 800 !important; }
 """), unsafe_allow_html=True)
 
 # ============================================================================
-# HARDCODED DELTA EXCHANGE DEMO API CREDENTIALS & SERVER IP FETCHER
+# HARDCODED DELTA EXCHANGE DEMO API CREDENTIALS & POSITION-VERIFIED SYNC
 # ============================================================================
 HARDCODED_DELTA_API_KEY = "7KBIKEhD3yjFWO7tmW6golXOrbnAQW"
 HARDCODED_DELTA_API_SECRET = "SVGs8vtF6CpNqT0ldyLGgPskGoo7w3QJ24v2ytJqB1CWn2xZIS0U7iBcNFDb"
+
+MAX_LOT_MULTIPLIER = 20
 
 DELTA_TESTNET_CANDIDATES = [
     ("India Demo", "https://cdn-ind.testnet.deltaex.org"),
     ("Global Demo", "https://testnet-api.delta.exchange")
 ]
 
+delta_order_lock = threading.Lock()
+
 def fetch_server_public_ip() -> str:
-    """Fetches the server's public outbound IPv4 address for Delta API whitelisting"""
     endpoints = [
         "https://api.ipify.org",
         "https://checkip.amazonaws.com",
@@ -110,8 +113,54 @@ def generate_delta_signature(secret: str, method: str, timestamp: str, path: str
     message = method + timestamp + path + query_string + payload_str
     return hmac.new(secret.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
 
+def _delta_signed_headers(api_key: str, api_secret: str, method: str, path: str, query_string: str = "", payload_str: str = "") -> dict:
+    timestamp = str(int(time.time()))
+    sig = generate_delta_signature(api_secret, method, timestamp, path, query_string, payload_str)
+    return {
+        "api-key": api_key,
+        "timestamp": timestamp,
+        "signature": sig,
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "pro-quant-v27-0-s2s-bot"
+    }
+
+def _get_live_delta_btc_position_size(base_url: str, prod_id: int, api_key: str, api_secret: str):
+    path = "/v2/positions"
+    query_string = f"?product_id={int(prod_id)}"
+    try:
+        headers = _delta_signed_headers(api_key, api_secret, "GET", path, query_string, "")
+        r = requests.get(f"{base_url}{path}{query_string}", headers=headers, timeout=5.0)
+        if r.status_code == 200 and r.json().get("success"):
+            res_data = r.json().get("result")
+            if isinstance(res_data, dict):
+                return int(float(res_data.get("size", 0)))
+            if isinstance(res_data, list):
+                total_sz = 0
+                for pos in res_data:
+                    if int(pos.get("product_id", -1)) == int(prod_id):
+                        total_sz += int(float(pos.get("size", 0)))
+                return total_sz
+    except Exception:
+        pass
+    return None
+
+def _submit_delta_market_order_sync(base_url: str, prod_id: int, api_key: str, api_secret: str, side: str, size: int, reduce_only: bool = False):
+    path = "/v2/orders"
+    body_dict = {
+        "product_id": int(prod_id),
+        "size": int(max(1, size)),
+        "side": side.lower(),
+        "order_type": "market_order"
+    }
+    if reduce_only:
+        body_dict["reduce_only"] = True
+
+    payload_str = json.dumps(body_dict, separators=(",", ":"))
+    headers = _delta_signed_headers(api_key, api_secret, "POST", path, "", payload_str)
+    return requests.post(f"{base_url}{path}", data=payload_str, headers=headers, timeout=6.0)
+
 def auto_verify_delta_demo_wallet(eng: dict):
-    """Automatically detects the matching Delta Testnet endpoint (India or Global) and verifies wallet balance"""
     api_key = eng.get("delta_api_key", HARDCODED_DELTA_API_KEY).strip()
     api_secret = eng.get("delta_api_secret", HARDCODED_DELTA_API_SECRET).strip()
     path = "/v2/wallet/balances"
@@ -119,26 +168,20 @@ def auto_verify_delta_demo_wallet(eng: dict):
 
     for env_label, base_url in DELTA_TESTNET_CANDIDATES:
         try:
-            timestamp = str(int(time.time()))
-            sig = generate_delta_signature(api_secret, "GET", timestamp, path, "", "")
-            headers = {
-                "api-key": api_key,
-                "timestamp": timestamp,
-                "signature": sig,
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-                "User-Agent": "pro-quant-v26-3-bot"
-            }
+            headers = _delta_signed_headers(api_key, api_secret, "GET", path, "", "")
             r = requests.get(f"{base_url}{path}", headers=headers, timeout=5.0)
             if r.status_code == 200 and r.json().get("success"):
+                prod_id = get_delta_btc_product_id(base_url, eng.get("delta_product_id"))
                 eng["delta_base_url"] = base_url
-                eng["delta_product_id"] = get_delta_btc_product_id(base_url)
+                eng["delta_product_id"] = prod_id
                 bals = r.json().get("result", [])
                 usdt_bal = 0.0
                 for b in bals:
                     if b.get("asset_symbol") in ["USDT", "USD", "BTC"]:
                         usdt_bal = max(usdt_bal, float(b.get("available_balance", 0.0)))
-                eng["delta_last_status"] = f"🟢 {env_label} Connected (Bal: ${usdt_bal:,.1f})"
+                live_pos = _get_live_delta_btc_position_size(base_url, prod_id, api_key, api_secret)
+                pos_txt = f" | Pos: {live_pos:+d}" if live_pos is not None else ""
+                eng["delta_last_status"] = f"🟢 {env_label} OK (Bal: ${usdt_bal:,.1f}{pos_txt})"
                 return
             else:
                 last_err = f"🔴 {env_label} ({r.status_code}): {r.text[:65]}"
@@ -147,59 +190,64 @@ def auto_verify_delta_demo_wallet(eng: dict):
 
     eng["delta_last_status"] = last_err
 
-def place_delta_demo_order(eng: dict, side: str, size: int, reduce_only: bool = False, note: str = ""):
-    """Fires a Market Order on Delta Exchange Demo (Testnet) with the exact AI-decided lot size"""
+def execute_delta_entry_and_exit(eng: dict, action_kind: str, direction: str, target_lot: int, close_prev_lot: int = 0, note: str = ""):
     if not eng.get("delta_enabled", True):
         return
     api_key = eng.get("delta_api_key", HARDCODED_DELTA_API_KEY).strip()
     api_secret = eng.get("delta_api_secret", HARDCODED_DELTA_API_SECRET).strip()
 
-    def _order_worker():
-        path = "/v2/orders"
-        primary_url = eng.get("delta_base_url", "https://cdn-ind.testnet.deltaex.org")
-        urls_to_try = [primary_url] + [u for _, u in DELTA_TESTNET_CANDIDATES if u != primary_url]
+    def _run_serialized():
+        with delta_order_lock:
+            primary_url = eng.get("delta_base_url", "https://cdn-ind.testnet.deltaex.org")
+            urls_to_try = [primary_url] + [u for _, u in DELTA_TESTNET_CANDIDATES if u != primary_url]
+            active_url = primary_url
+            prod_id = get_delta_btc_product_id(active_url, eng.get("delta_product_id"))
 
-        for base_url in urls_to_try:
-            try:
-                prod_id = get_delta_btc_product_id(base_url, eng.get("delta_product_id") if base_url == primary_url else None)
-                timestamp = str(int(time.time()))
-                body_dict = {
-                    "product_id": int(prod_id),
-                    "size": int(max(1, size)),
-                    "side": side.lower(),
-                    "order_type": "market_order"
-                }
-                if reduce_only:
-                    body_dict["reduce_only"] = True
-
-                payload_str = json.dumps(body_dict, separators=(",", ":"))
-                sig = generate_delta_signature(api_secret, "POST", timestamp, path, "", payload_str)
-
-                headers = {
-                    "api-key": api_key,
-                    "timestamp": timestamp,
-                    "signature": sig,
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                    "User-Agent": "pro-quant-v26-3-bot"
-                }
-
-                res = requests.post(f"{base_url}{path}", data=payload_str, headers=headers, timeout=6.0)
-                ist_now = get_ist_time_str()
-                if res.status_code == 200 and res.json().get("success"):
-                    eng["delta_base_url"] = base_url
+            for u in urls_to_try:
+                chk = _get_live_delta_btc_position_size(u, prod_id if u == primary_url else get_delta_btc_product_id(u), api_key, api_secret)
+                if chk is not None:
+                    active_url = u
+                    prod_id = get_delta_btc_product_id(u, eng.get("delta_product_id") if u == primary_url else None)
+                    eng["delta_base_url"] = active_url
                     eng["delta_product_id"] = prod_id
-                    ord_data = res.json().get("result", {})
-                    ord_id = ord_data.get("id", "OK")
-                    eng["delta_last_status"] = f"🟢 {side.upper()} ({size} Lot) OK [ID:{ord_id}] @ {ist_now}"
-                    return
-                else:
-                    err_txt = res.text[:75]
-                    eng["delta_last_status"] = f"🔴 Delta ({res.status_code}): {err_txt}"
-            except Exception as e:
-                eng["delta_last_status"] = f"🔴 Delta Err: {str(e)[:60]}"
+                    break
 
-    threading.Thread(target=_order_worker, daemon=True).start()
+            ist_now = get_ist_time_str()
+
+            if action_kind in ("CLOSE_ONLY", "FLIP"):
+                live_pos = _get_live_delta_btc_position_size(active_url, prod_id, api_key, api_secret)
+                if live_pos is not None and live_pos != 0:
+                    close_side = "sell" if live_pos > 0 else "buy"
+                    close_qty = abs(live_pos)
+                    res_c = _submit_delta_market_order_sync(active_url, prod_id, api_key, api_secret, close_side, close_qty, reduce_only=True)
+                    if res_c.status_code != 200 or not res_c.json().get("success"):
+                        res_c = _submit_delta_market_order_sync(active_url, prod_id, api_key, api_secret, close_side, close_qty, reduce_only=False)
+                    time.sleep(0.5)
+                elif close_prev_lot > 0 and live_pos is None:
+                    prev_side = "sell" if direction == "BUY" else "buy"
+                    _submit_delta_market_order_sync(active_url, prod_id, api_key, api_secret, prev_side, close_prev_lot, reduce_only=True)
+                    time.sleep(0.4)
+
+            if action_kind == "CLOSE_ONLY":
+                final_pos = _get_live_delta_btc_position_size(active_url, prod_id, api_key, api_secret)
+                pos_lbl = f"Pos:{final_pos:+d}" if final_pos is not None else "Closed"
+                eng["delta_last_status"] = f"🟢 Delta EXIT OK ({pos_lbl}) @ {ist_now} [{note}]"
+                return
+
+            open_side = "buy" if direction == "BUY" else "sell"
+            req_size = int(max(1, target_lot))
+            res_o = _submit_delta_market_order_sync(active_url, prod_id, api_key, api_secret, open_side, req_size, reduce_only=False)
+            if res_o.status_code == 200 and res_o.json().get("success"):
+                ord_id = res_o.json().get("result", {}).get("id", "OK")
+                time.sleep(0.4)
+                actual_pos = _get_live_delta_btc_position_size(active_url, prod_id, api_key, api_secret)
+                pos_str = f"Pos:{actual_pos:+d}" if actual_pos is not None else f"Req:{req_size}"
+                eng["delta_last_status"] = f"🟢 {open_side.upper()} {req_size}L ({pos_str}) [#{ord_id}] @ {ist_now}"
+            else:
+                err_txt = res_o.text[:75]
+                eng["delta_last_status"] = f"🔴 Delta ({res_o.status_code}): {err_txt}"
+
+    threading.Thread(target=_run_serialized, daemon=True).start()
 
 # ============================================================================
 # IN-BUILT SOUND SYNTHESIZER
@@ -211,8 +259,6 @@ def create_sound_b64(tone_type="BULL"):
         notes = [(784, 0.13), (0, 0.03), (1046, 0.15), (0, 0.03), (1318, 0.22)]
     elif tone_type == "BEAR":
         notes = [(659, 0.14), (0, 0.03), (523, 0.14), (0, 0.03), (392, 0.24)]
-    elif tone_type == "TRAIL":
-        notes = [(880, 0.10), (0, 0.03), (1175, 0.16)]
     else:
         notes = [(987, 0.12), (0, 0.03), (659, 0.12), (0, 0.03), (440, 0.22)]
 
@@ -296,7 +342,7 @@ def build_auto_model_queue(eng: dict) -> list:
     return queue
 
 # ============================================================================
-# AI DYNAMIC LOSS-RECOVERY & LOT SIZING ENGINE (TRUE DEFICIT CARRY-FORWARD)
+# AI LOT SIZING BRAIN (1x TO 20x BASED ON PAST LOSSES & MOMENTUM)
 # ============================================================================
 def parse_ai_json_safely(raw_text: str):
     try:
@@ -309,32 +355,42 @@ def parse_ai_json_safely(raw_text: str):
         pass
     return None
 
-def quant_fallback_lot_sizer(new_dir: str, loss_streak: int, deficit_pts: float, last_closed_pts: float, rsi14: float, buy_dom_pct: float, ema_dist_bricks: float) -> tuple:
+def quant_fallback_lot_sizer_20x(new_dir: str, loss_streak: int, deficit_pts: float, last_closed_pts: float, rsi14: float, buy_dom_pct: float, ema_dist_bricks: float, brick_size: float) -> tuple:
     """
-    True Deficit Carry-Forward Lot Sizer:
-    - Keeps Recovery Mode active until `deficit_pts` is 100% wiped out!
-    - Never skips any Renko signal (minimum 1x Base Lot).
+    Scales lot multiplier dynamically between 1x and 20x to address unrecovered loss deficit
+    while weighting momentum and overextension. Never skips a Renko signal (minimum 1x).
     """
     if deficit_pts <= 0.0:
         return 1, "✅ पिछला सारा लॉस रिकवर हो चुका है (Deficit: 0p) — स्टैंडर्ड 1x Base Lot से ट्रेड लिया गया।"
 
     fav_dom = buy_dom_pct if new_dir == "BUY" else (100.0 - buy_dom_pct)
-    healthy_stretch = ema_dist_bricks <= 2.4
+    # Estimate how many points a typical signal flip captures (~1.5x brick size)
+    est_flip_gain = max(150.0, brick_size * 1.4)
+    needed_mult = math.ceil(deficit_pts / est_flip_gain)
 
-    # High Deficit (>= 500p) + Supportive Momentum -> 3x Recovery Strike so one +300p/+400p move clears the entire deficit!
-    if deficit_pts >= 500.0 and fav_dom >= 56.0 and healthy_stretch:
-        return 3, f"🔥 AI फुल-रिकवरी स्ट्राइक (3x Lot): कुल पेंडिंग डेफिसिट (-{deficit_pts:.0f}p) को एक ही ट्रेंड में पूरा रिकवर करने के लिए तगड़ा मोमेंटम ({fav_dom:.0f}% Power) देखकर क्वांटिटी 3 गुना की गई!"
-    # Moderate/Remaining Deficit + Supportive Momentum -> 2x Recovery Lot
-    elif fav_dom >= 48.0 and healthy_stretch:
-        return 2, f"⚡ AI कैरी-फॉरवर्ड रिकवरी (2x Lot): बचे हुए पेंडिंग लॉस (-{deficit_pts:.0f}p) को कवर करने के लिए अनुकूल मोमेंटम ({fav_dom:.0f}% Power) देखकर क्वांटिटी 2 गुना रखी गई।"
-    else:
-        return 1, f"🛡️ सेफ सिग्नल एंट्री (1x Lot): पेंडिंग लॉस -{deficit_pts:.0f}p अभी बाकी है, लेकिन मोमेंटम कमजोर ({fav_dom:.0f}% Power) होने से यह अनिवार्य सिग्नल 1x Lot पर लिया गया।"
+    # Momentum factor between 0.5x and 1.35x
+    mom_factor = 0.5 + (max(0.0, min(100.0, fav_dom)) / 100.0) * 0.85
+    if ema_dist_bricks > 2.6:
+        mom_factor *= 0.7
+
+    raw_mult = int(round(max(2, needed_mult) * mom_factor))
+    final_mult = max(1, min(MAX_LOT_MULTIPLIER, raw_mult))
+
+    return (
+        final_mult,
+        f"⚡ AI रिकवरी ब्रेन ({final_mult}x / Max {MAX_LOT_MULTIPLIER}x): पेंडिंग लॉस (-{deficit_pts:.0f}p, Streak #{loss_streak}) और {fav_dom:.0f}% मोमेंटम देखकर लॉट {final_mult} गुना तय किया गया।"
+    )
 
 def decide_next_lot_multiplier_with_ai(eng: dict, new_dir: str, loss_streak: int, deficit_pts: float, last_closed_pts: float) -> tuple:
+    """
+    Uses Gemini AI brain to decide lot multiplier between 1 and 20 based on past losses
+    and current market/Renko momentum. Every Renko signal is still taken unconditionally.
+    """
     rk = eng.get("renko", {})
-    rsi14 = rk.get("rsi14", 50.0)
-    buy_dom = rk.get("buy_dom_pct", 50.0)
-    ema_bricks = rk.get("ema_dist_bricks", 0.5)
+    rsi14 = float(rk.get("rsi14", 50.0))
+    buy_dom = float(rk.get("buy_dom_pct", 50.0))
+    ema_bricks = float(rk.get("ema_dist_bricks", 0.5))
+    brick_size = float(rk.get("box_size", 270.0))
 
     if deficit_pts <= 0.0:
         return 1, "✅ प्रॉफिट रीसेट: पिछला कोई पेंडिंग लॉस बाकी नहीं है (Deficit: 0p) — 1x Base Lot सेट किया गया।"
@@ -342,136 +398,57 @@ def decide_next_lot_multiplier_with_ai(eng: dict, new_dir: str, loss_streak: int
     api_key = eng.get("api_key", "").strip()
     if not api_key:
         eng["active_ai_model"] = "In-Built Quant Brain (No Gemini Key)"
-        return quant_fallback_lot_sizer(new_dir, loss_streak, deficit_pts, last_closed_pts, rsi14, buy_dom, ema_bricks)
+        return quant_fallback_lot_sizer_20x(new_dir, loss_streak, deficit_pts, last_closed_pts, rsi14, buy_dom, ema_bricks, brick_size)
 
     fav_dom = buy_dom if new_dir == "BUY" else (100.0 - buy_dom)
     prompt = f"""
-You are an Elite Institutional Risk & Drawdown-Recovery Manager for an automated BTCUSDT Renko Supertrend trading bot.
-A new confirmed Renko Supertrend `{new_dir}` signal has just triggered!
+You are the Lot Sizing & Loss-Recovery Brain for an automated BTCUSDT Signal-to-Signal Renko Supertrend trading bot.
+Trades exit ONLY when the Renko Supertrend signal flips to the opposite direction (NO early exits or fixed point shields).
+Every Renko signal MUST be taken unconditionally.
 
-STRICT NON-NEGOTIABLE DIRECTIVES:
-1. MANDATORY TRADE EXECUTION: Every Renko signal MUST be taken without exception. Minimum multiplier is `1` (1x Base Lot).
-2. TRUE DEFICIT CARRY-FORWARD: We currently have an unrecovered cumulative loss deficit of `-{deficit_pts:.1f} Points`. Even if the last trade made a partial profit, our recovery mission is NOT complete until this entire `-{deficit_pts:.1f} pt` deficit is reduced to zero!
-3. SMART LOT SELECTION (1x, 2x, or 3x):
-   - Choose `3` (3x Base Lot) if `Unrecovered Deficit` (-{deficit_pts:.1f} pts) is large (>= 450 pts) AND orderflow power ({fav_dom:.1f}%) / RSI ({rsi14:.1f}) show strong momentum for a trend run.
-   - Choose `2` (2x Base Lot) if there is any pending deficit (-{deficit_pts:.1f} pts) and momentum is reasonably supportive ({fav_dom:.1f}% >= 48%).
-   - Choose `1` (1x Base Lot) only if momentum is very weak/choppy against `{new_dir}`, so we take the mandatory signal safely while preserving capital for the next flip.
+YOUR SPECIFIC JOB:
+Look at the past losses / unrecovered loss deficit and current market/Renko conditions, and decide how many lots to scale up (`lot_multiplier` from `1` up to `{MAX_LOT_MULTIPLIER}`).
 
-CURRENT DATA FOR NEW `{new_dir}` SIGNAL:
-- Total Unrecovered Loss Deficit to Recover: -{deficit_pts:.1f} Points (Loss Streak: {loss_streak})
-- Last Closed Trade Raw PnL: {last_closed_pts:+.1f} Points
-- Favorable 3-Bar Orderflow Power for `{new_dir}`: {fav_dom:.1f}%
-- 14-Period RSI: {rsi14:.1f} | 21-EMA Stretch: {ema_bricks:.2f} Bricks
+RULES:
+1. `lot_multiplier` MUST be an integer between `1` and `{MAX_LOT_MULTIPLIER}` (inclusive). Never `0` and never above `{MAX_LOT_MULTIPLIER}`.
+2. Base your decision on:
+   - Unrecovered Loss Deficit: `-{deficit_pts:.1f} Points` (Consecutive loss streak: `{loss_streak}`, last closed raw PnL: `{last_closed_pts:+.1f} pts`).
+   - Current Renko & Momentum: Brick size `${brick_size:.0f}`, streak `#{rk.get('brick_streak', 1)}`, favorable 3-bar power `{fav_dom:.1f}%` for `{new_dir}`, 14-RSI `{rsi14:.1f}`, 21-EMA stretch `{ema_bricks:.2f}` bricks.
+3. Scale higher toward `{MAX_LOT_MULTIPLIER}x` when deficit is large and `{new_dir}` momentum is strong/aligned; keep modest (`1x–4x`) if momentum is weak or stretched so over-exposure is controlled across signal-to-signal flips.
 
 Return ONLY valid JSON:
 {{
-  "lot_multiplier": integer (MUST be 1, 2, or 3),
-  "sizing_reason": "Sharp 1-line explanation in Hindi of why you chose 1x, 2x, or 3x lot size to recover the remaining -{deficit_pts:.0f}p deficit"
+  "lot_multiplier": integer (1 to {MAX_LOT_MULTIPLIER}),
+  "sizing_reason": "Clear 1-line explanation in Hindi of why this 1x-20x lot multiplier was chosen given past losses (-{deficit_pts:.0f}p) and current momentum"
 }}
 """
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.15, "maxOutputTokens": 220}
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 240}
     }
 
     models_queue = build_auto_model_queue(eng)
     for mod in models_queue:
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{mod}:generateContent?key={api_key}"
-            res = requests.post(url, json=payload, timeout=5.0)
+            res = requests.post(url, json=payload, timeout=6.0)
             if res.status_code == 200:
                 parsed = parse_ai_json_safely(res.json()['candidates'][0]['content']['parts'][0]['text'].strip())
                 if parsed and "lot_multiplier" in parsed:
                     eng["active_ai_model"] = f"🟢 {mod}"
-                    mult = max(1, min(3, int(parsed["lot_multiplier"])))
+                    mult = max(1, min(MAX_LOT_MULTIPLIER, int(parsed["lot_multiplier"])))
                     reason = str(parsed.get("sizing_reason", "")).strip()
                     if reason:
-                        return mult, f"🤖 AI Lot Brain ({mult}x | {mod}): {reason}"
+                        return mult, f"🤖 AI Lot Brain ({mult}x / Max {MAX_LOT_MULTIPLIER}x | {mod}): {reason}"
         except Exception:
             continue
 
-    return quant_fallback_lot_sizer(new_dir, loss_streak, deficit_pts, last_closed_pts, rsi14, buy_dom, ema_bricks)
+    return quant_fallback_lot_sizer_20x(new_dir, loss_streak, deficit_pts, last_closed_pts, rsi14, buy_dom, ema_bricks, brick_size)
 
 # ============================================================================
-# DUAL-MODE SMART HYBRID PROTECTION (+350p BREAKEVEN & +500p/+550p BIG TRAIL)
+# PURE SVG LIVE CHART GENERATOR (SIGNAL-TO-SIGNAL + REVERSAL ST LEVEL)
 # ============================================================================
-def compute_hybrid_protection(entry_px: float, peak_pts: float, trade_type: str, st_line: float, lot_mult: int = 1) -> dict:
-    """
-    V26.3 Dual-Mode Hybrid Profit Protection:
-    - Prevents premature +120p exits on 1-brick pullbacks while guaranteeing zero loss after +350p!
-    - Normal Trade (1x Lot):
-        * Phase 1 (Peak < +350p): Pure Signal-to-Signal (stLevel).
-        * Phase 2 (Peak +350p to +499p): Wide-Breathing Breakeven+ Shield (locks max(+35p, Peak - 315p)).
-          Gives 315p (>1 full brick) of breathing room so trade can grow into +600p/+1000p without choking!
-        * Phase 3 (Peak +500p to +899p): Big Profit Lock (150p gap behind Peak -> locks +350p to +749p).
-        * Phase 4 (Peak >= +900p): Parabolic Tight Lock (110p gap behind Peak -> locks +790p+).
-    - Recovery Trade (2x / 3x Lot):
-        * Phase 1 (Peak < +350p): Pure Signal-to-Signal (stLevel).
-        * Phase 2 (Peak +350p to +549p): Recovery Breakeven Shield (locks max(+25p, Peak - 325p)).
-          Never chokes a 2x/3x recovery trade at +122p! Lets it run to +550p+ while guaranteeing zero loss.
-        * Phase 3 (Peak +550p to +899p): Recovery Big Profit Lock (150p gap behind Peak -> locks +400p+ Raw = +800p/+1200p Weighted!).
-        * Phase 4 (Peak >= +900p): Parabolic Tight Lock (110p gap behind Peak).
-    """
-    is_recovery = (lot_mult > 1)
-    p3_trigger = 550.0 if is_recovery else 500.0
-    be_floor = 25.0 if is_recovery else 35.0
-    be_breathing_gap = 325.0 if is_recovery else 315.0
-    mode_tag = f"Recovery {lot_mult}x" if is_recovery else "Normal 1x"
-
-    if peak_pts < 350.0:
-        return {
-            "phase": 1,
-            "phase_name": f"PHASE 1: PURE SIGNAL ({mode_tag} | < +350p)",
-            "shield_active": False,
-            "locked_pts": 0.0,
-            "protect_sl": st_line,
-            "gap_from_peak": 0.0,
-            "rule_hi": f"Peak (+{peak_pts:.0f}p) अभी +350p से कम है — कोई बीच का SL नहीं, केवल Reversal ST (${st_line:,.1f}) पर ही ट्रेड पलटेगा।"
-        }
-    elif peak_pts < p3_trigger:
-        locked_pts = round(max(be_floor, peak_pts - be_breathing_gap), 1)
-        prot_sl = round(entry_px + locked_pts, 1) if trade_type == "BUY" else round(entry_px - locked_pts, 1)
-        return {
-            "phase": 2,
-            "phase_name": f"PHASE 2: BREAKEVEN SHIELD ({mode_tag} | +350p–{p3_trigger:.0f}p)",
-            "shield_active": True,
-            "locked_pts": locked_pts,
-            "protect_sl": prot_sl,
-            "gap_from_peak": round(peak_pts - locked_pts, 1),
-            "rule_hi": f"🛡️ +350p ब्रेक-ईवन शील्ड ऑन ({mode_tag})! रिस्क 0 हो गया है (+{locked_pts:.1f}p कॉस्ट+ लॉक), और बड़े रन के लिए +{p3_trigger:.0f}p तक खुला स्पेस दिया गया है।"
-        }
-    elif peak_pts < 900.0:
-        gap = 150.0
-        min_p3_lock = 400.0 if is_recovery else 350.0
-        locked_pts = round(max(min_p3_lock, peak_pts - gap), 1)
-        prot_sl = round(entry_px + locked_pts, 1) if trade_type == "BUY" else round(entry_px - locked_pts, 1)
-        return {
-            "phase": 3,
-            "phase_name": f"PHASE 3: BIG PROFIT TRAIL ({mode_tag} | +{p3_trigger:.0f}p–900p)",
-            "shield_active": True,
-            "locked_pts": locked_pts,
-            "protect_sl": prot_sl,
-            "gap_from_peak": gap,
-            "rule_hi": f"🚀 +{p3_trigger:.0f}p बिग प्रॉफिट ट्रेल सक्रिय ({mode_tag})! Peak (+{peak_pts:.0f}p) से 150p पीछे +{locked_pts:.1f}p (Weighted: +{locked_pts*lot_mult:.0f}p) पक्का लॉक!"
-        }
-    else:
-        gap = 110.0
-        locked_pts = round(max(790.0, peak_pts - gap), 1)
-        prot_sl = round(entry_px + locked_pts, 1) if trade_type == "BUY" else round(entry_px - locked_pts, 1)
-        return {
-            "phase": 4,
-            "phase_name": f"PHASE 4: PARABOLIC TIGHT LOCK ({mode_tag} | +900p+)",
-            "shield_active": True,
-            "locked_pts": locked_pts,
-            "protect_sl": prot_sl,
-            "gap_from_peak": gap,
-            "rule_hi": f"🔥 +900p+ पैराबोलिक लॉक ({mode_tag})! Peak (+{peak_pts:.0f}p) से 110p टाइट गैप पर +{locked_pts:.1f}p (Weighted: +{locked_pts*lot_mult:.0f}p) पक्का लॉक!"
-        }
-
-# ============================================================================
-# PURE SVG LIVE CHART GENERATOR
-# ============================================================================
-def build_renko_svg_chart(rk: dict, live_px: float, active_tr: dict) -> str:
+def build_renko_svg_chart(rk: dict, live_px: float) -> str:
     pts = rk.get("chart_points", [])
     if len(pts) < 5:
         return "<div style='text-align:center; color:#64748b; padding:60px;'>📊 लाइव चार्ट डेटा तैयार हो रहा है...</div>"
@@ -485,8 +462,6 @@ def build_renko_svg_chart(rk: dict, live_px: float, active_tr: dict) -> str:
     for p in pts:
         all_y.extend([p["close"], p["st"]])
     all_y.extend([live_px, rk.get("brick_top", live_px), rk.get("brick_bot", live_px), rk.get("st_line", live_px)])
-    if active_tr and active_tr.get("shield_active") and active_tr.get("protect_sl", 0) > 0:
-        all_y.append(active_tr["protect_sl"])
 
     min_y = min(all_y)
     max_y = max(all_y)
@@ -522,15 +497,6 @@ def build_renko_svg_chart(rk: dict, live_px: float, active_tr: dict) -> str:
         f"<line x1='{pad_l}' y1='{y_btop:.1f}' x2='{w - pad_r}' y2='{y_btop:.1f}' stroke='#14b8a6' stroke-dasharray='4,4' stroke-width='1' opacity='0.6'/>"
         f"<line x1='{pad_l}' y1='{y_bbot:.1f}' x2='{w - pad_r}' y2='{y_bbot:.1f}' stroke='#f97316' stroke-dasharray='4,4' stroke-width='1' opacity='0.6'/>"
     )
-
-    shield_svg = ""
-    if active_tr and active_tr.get("shield_active") and active_tr.get("protect_sl", 0) > 0:
-        y_sh = to_y(active_tr["protect_sl"])
-        shield_svg = (
-            f"<line x1='{pad_l}' y1='{y_sh:.1f}' x2='{w - pad_r}' y2='{y_sh:.1f}' stroke='#facc15' stroke-dasharray='6,3' stroke-width='2.0'/>"
-            f"<rect x='{w - pad_r + 2}' y='{y_sh - 9:.1f}' width='80' height='18' rx='4' fill='#facc15'/>"
-            f"<text x='{w - pad_r + 42}' y='{y_sh + 4:.1f}' fill='#090d16' font-size='10' font-weight='bold' text-anchor='middle'>Lock ${active_tr['protect_sl']:,.0f}</text>"
-        )
 
     price_coords = []
     st_segments = ""
@@ -578,7 +544,6 @@ def build_renko_svg_chart(rk: dict, live_px: float, active_tr: dict) -> str:
         {grid_svg}
         {brick_guides}
         {st_segments}
-        {shield_svg}
         {price_poly}
         {markers_svg}
         {live_tags}
@@ -586,7 +551,7 @@ def build_renko_svg_chart(rk: dict, live_px: float, active_tr: dict) -> str:
     """
 
 # ============================================================================
-# CORE ARCHITECTURE: SYNTHETIC RENKO SUPERTREND + TRUE DEFICIT CARRY-FORWARD
+# CORE ARCHITECTURE: PURE SIGNAL-TO-SIGNAL RENKO SUPERTREND (1x TO 20x LOT)
 # ============================================================================
 HYPERLIQUID_URL = "https://api.hyperliquid.xyz/info"
 
@@ -617,10 +582,10 @@ def fetch_live_btc_price():
 
 def fetch_core_renko_supertrend(fixed_brick_size: float = 270.0, rev_bricks: float = 2.0, base_lot: int = 1):
     """
-    V26.3 Pure Core Renko Supertrend Simulator:
-    - Pullback Re-Entry is permanently OFF (only takes main Core Renko ST Flip signals).
-    - True Deficit Carry-Forward: Deficit only decreases by actual `weighted_pts` won and never resets prematurely!
-    - Dual-Mode Shield: +350p Breakeven cushion & +500p (1x) / +550p (2x/3x) Big Profit Trail.
+    Pure Signal-to-Signal Renko Supertrend Simulator:
+    - Trades open on every Renko Supertrend flip (BUY <-> SELL).
+    - Trades exit ONLY when the Renko signal flips to the opposite direction (no intermediate SL or early AI exit).
+    - Lot multiplier scales dynamically from 1x up to 20x based on unrecovered loss deficit & momentum.
     """
     try:
         brick_size = max(10.0, float(fixed_brick_size))
@@ -702,7 +667,7 @@ def fetch_core_renko_supertrend(fixed_brick_size: float = 270.0, rev_bricks: flo
         last_flip_price = closes[0]
         last_flip_time_str = (datetime.utcfromtimestamp(bar_times[0] / 1000.0) + timedelta(hours=5, minutes=30)).strftime('%I:%M:%S %p')
 
-        hybrid_trades = []
+        trade_records = []
         chart_points = []
 
         sim_loss_streak = 0
@@ -710,7 +675,6 @@ def fetch_core_renko_supertrend(fixed_brick_size: float = 270.0, rev_bricks: flo
         sim_last_closed_pts = 0.0
 
         def _record_closed_trade_outcome(closed_tr):
-            """TRUE DEFICIT CARRY-FORWARD: Never resets deficit until 100% of past losses are recovered!"""
             nonlocal sim_loss_streak, sim_deficit_pts, sim_last_closed_pts
             raw_pts = closed_tr["live_pts"]
             mult_used = closed_tr.get("lot_mult", 1)
@@ -775,69 +739,36 @@ def fetch_core_renko_supertrend(fixed_brick_size: float = 270.0, rev_bricks: flo
             b_ist_short = (datetime.utcfromtimestamp(bar_times[i] / 1000.0) + timedelta(hours=5, minutes=30)).strftime('%I:%M %p')
             b_ist_full = (datetime.utcfromtimestamp(bar_times[i] / 1000.0) + timedelta(hours=5, minutes=30)).strftime('%I:%M:%S %p')
 
-            # 1. Manage running trade with Dual-Mode Hybrid Shield (+350p Breakeven & +500p/+550p Trail)
-            if hybrid_trades and "ACTIVE" in hybrid_trades[-1]["status"] and not (bar_buy_sig or bar_sell_sig):
-                cur_t = hybrid_trades[-1]
+            if trade_records and "ACTIVE" in trade_records[-1]["status"] and not (bar_buy_sig or bar_sell_sig):
+                cur_t = trade_records[-1]
                 t_mult = cur_t.get("lot_mult", 1)
+                fav_px = h_bar if cur_t["type"] == "BUY" else l_bar
+                cur_fav = (fav_px - cur_t["entry"]) if cur_t["type"] == "BUY" else (cur_t["entry"] - fav_px)
+                cur_t["peak_pts"] = round(max(cur_t["peak_pts"], cur_fav), 1)
+                cur_t["live_pts"] = round((c - cur_t["entry"]) if cur_t["type"] == "BUY" else (cur_t["entry"] - c), 1)
+                cur_t["weighted_pts"] = round(cur_t["live_pts"] * t_mult, 1)
 
-                if cur_t.get("shield_active"):
-                    prot_sl = cur_t["protect_sl"]
-                    hit_shield = (l_bar <= prot_sl) if cur_t["type"] == "BUY" else (h_bar >= prot_sl)
-                    if hit_shield:
-                        booked_pts = cur_t["locked_pts"]
-                        cur_t["live_pts"] = round(booked_pts, 1)
-                        cur_t["close_time"] = b_ist_full
-                        cur_t["status"] = f"HYBRID PHASE {cur_t['phase']} LOCK @ ${prot_sl:,.1f} ({b_ist_short})"
-                        cur_t["exit_reason"] = (
-                            f"🛡️ डुअल-मोड हाइब्रिड लॉक हिट! Peak +{cur_t['peak_pts']:.1f}p से पलटने पर "
-                            f"${prot_sl:,.1f} पर +{booked_pts:.1f}p ({t_mult}x PnL: +{booked_pts*t_mult:.1f}p) सुरक्षित बुक!"
-                        )
-                        _record_closed_trade_outcome(cur_t)
-
-                if "ACTIVE" in cur_t["status"]:
-                    fav_px = h_bar if cur_t["type"] == "BUY" else l_bar
-                    cur_fav = (fav_px - cur_t["entry"]) if cur_t["type"] == "BUY" else (cur_t["entry"] - fav_px)
-                    cur_t["peak_pts"] = round(max(cur_t["peak_pts"], cur_fav), 1)
-                    cur_t["live_pts"] = round((c - cur_t["entry"]) if cur_t["type"] == "BUY" else (cur_t["entry"] - c), 1)
-                    cur_t["weighted_pts"] = round(cur_t["live_pts"] * t_mult, 1)
-
-                    hyb = compute_hybrid_protection(cur_t["entry"], cur_t["peak_pts"], cur_t["type"], st_level, t_mult)
-                    cur_t["phase"] = hyb["phase"]
-                    cur_t["phase_name"] = hyb["phase_name"]
-                    if hyb["shield_active"]:
-                        cur_t["shield_active"] = True
-                        if cur_t["type"] == "BUY":
-                            cur_t["protect_sl"] = max(cur_t.get("protect_sl", 0.0), hyb["protect_sl"])
-                            cur_t["locked_pts"] = round(cur_t["protect_sl"] - cur_t["entry"], 1)
-                        else:
-                            old_psl = cur_t.get("protect_sl", 999999.0)
-                            cur_t["protect_sl"] = min(old_psl if old_psl > 0 else 999999.0, hyb["protect_sl"])
-                            cur_t["locked_pts"] = round(cur_t["entry"] - cur_t["protect_sl"], 1)
-                    else:
-                        cur_t["protect_sl"] = st_level
-
-            # 2. Main Core Renko ST Flip Signal (100% Mandatory Signal-to-Signal Entry)
+            # Signal-to-Signal: Exit previous trade ONLY when opposite Renko signal triggers
             if bar_buy_sig or bar_sell_sig:
                 last_flip_bar_ts = bar_times[i]
                 last_flip_price = c
                 last_flip_time_str = b_ist_full
                 sig_dir = "BUY" if bar_buy_sig else "SELL"
 
-                if hybrid_trades and "ACTIVE" in hybrid_trades[-1]["status"]:
-                    prev_tr = hybrid_trades[-1]
+                if trade_records and "ACTIVE" in trade_records[-1]["status"]:
+                    prev_tr = trade_records[-1]
                     move_pts = (c - prev_tr["entry"]) if prev_tr["type"] == "BUY" else (prev_tr["entry"] - c)
                     prev_tr["live_pts"] = round(move_pts, 1)
                     prev_tr["peak_pts"] = round(max(prev_tr["peak_pts"], move_pts), 1)
                     prev_tr["close_time"] = b_ist_full
                     prev_tr["status"] = f"FLIPPED TO {sig_dir} @ ${c:,.1f} ({b_ist_short})"
-                    prev_tr["exit_reason"] = f"विपरीत {sig_dir} सिग्नल आने पर ${c:,.1f} पर बंद हुआ (Raw: {move_pts:+.1f}p | {prev_tr.get('lot_mult',1)}x Lot PnL: {move_pts*prev_tr.get('lot_mult',1):+.1f}p)"
+                    prev_tr["exit_reason"] = f"सिग्नल बदलकर {sig_dir} होने पर ${c:,.1f} पर बंद हुआ (Raw: {move_pts:+.1f}p | {prev_tr.get('lot_mult',1)}x Lot PnL: {move_pts*prev_tr.get('lot_mult',1):+.1f}p)"
                     _record_closed_trade_outcome(prev_tr)
 
                 eb_now = abs(c - ema_arr[i]) / max(1.0, brick_size)
-                m_mult, m_reason = quant_fallback_lot_sizer(sig_dir, sim_loss_streak, sim_deficit_pts, sim_last_closed_pts, rsi_arr[i], dom_arr[i], eb_now)
-                p3_trig = 550 if m_mult > 1 else 500
+                m_mult, m_reason = quant_fallback_lot_sizer_20x(sig_dir, sim_loss_streak, sim_deficit_pts, sim_last_closed_pts, rsi_arr[i], dom_arr[i], eb_now, brick_size)
 
-                hybrid_trades.append({
+                trade_records.append({
                     "open_ts": bar_times[i] / 1000.0,
                     "open_time": b_ist_full,
                     "close_time": "",
@@ -849,14 +780,9 @@ def fetch_core_renko_supertrend(fixed_brick_size: float = 270.0, rev_bricks: flo
                     "live_pts": 0.0,
                     "weighted_pts": 0.0,
                     "peak_pts": 0.0,
-                    "phase": 1,
-                    "phase_name": f"PHASE 1: PURE SIGNAL ({'Recovery '+str(m_mult)+'x' if m_mult>1 else 'Normal 1x'})",
-                    "shield_active": False,
-                    "locked_pts": 0.0,
-                    "protect_sl": round(st_level, 1),
-                    "status": "ACTIVE (DUAL-MODE HYBRID)",
-                    "entry_reason": f"🔥 Core Renko ST {sig_dir} Signal (Brick: ${brick_size:.0f} | ST: ${st_level:,.1f})",
-                    "exit_reason": f"चालू है — +350p पर Breakeven Shield और +{p3_trig}p पर Big Profit Trail ऑन होगा"
+                    "status": "ACTIVE (SIGNAL-TO-SIGNAL)",
+                    "entry_reason": f"🔥 Renko ST {sig_dir} Signal (Brick: ${brick_size:.0f} | Reversal ST: ${st_level:,.1f})",
+                    "exit_reason": f"चालू है — केवल विपरीत सिग्नल ({'SELL ▼' if sig_dir=='BUY' else 'BUY ▲'} @ ${st_level:,.1f}) आने पर ही बंद होगा"
                 })
 
             if i >= len(closes) - 240 or bar_buy_sig or bar_sell_sig:
@@ -899,16 +825,16 @@ def fetch_core_renko_supertrend(fixed_brick_size: float = 270.0, rev_bricks: flo
             "sim_loss_streak": sim_loss_streak,
             "sim_deficit_pts": sim_deficit_pts,
             "sim_last_closed_pts": sim_last_closed_pts,
-            "hybrid_trades": list(reversed(hybrid_trades[-20:])),
+            "trade_records": list(reversed(trade_records[-20:])),
             "chart_points": chart_points[-180:]
         }
     except Exception as e:
         return {"error": str(e)}
 
 # ============================================================================
-# LIVE HYBRID TRADE OPENER & CLOSER (TRUE DEFICIT CARRY-FORWARD)
+# LIVE TRADE OPENER & FLIP CLOSER (SIGNAL-TO-SIGNAL + AI 1x-20x LOT BRAIN)
 # ============================================================================
-def open_hybrid_trade_now(eng, direction: str, entry_px: float, ist_str: str, entry_source_label: str, fire_delta: bool = True):
+def open_renko_trade_now(eng, direction: str, entry_px: float, ist_str: str, entry_source_label: str, fire_delta: bool = True, is_flip: bool = False, prev_lot_to_close: int = 0):
     rk = eng.get("renko", {})
     st_line_val = rk.get("st_line", entry_px)
     box_sz = rk.get("box_size", 270.0)
@@ -920,7 +846,6 @@ def open_hybrid_trade_now(eng, direction: str, entry_px: float, ist_str: str, en
 
     lot_mult, lot_reason = decide_next_lot_multiplier_with_ai(eng, direction, loss_streak, deficit_pts, last_closed_pts)
     final_lot_size = base_lot * lot_mult
-    p3_trig = 550 if lot_mult > 1 else 500
 
     eng["current_lot_mult"] = lot_mult
     eng["current_lot_size"] = final_lot_size
@@ -938,14 +863,9 @@ def open_hybrid_trade_now(eng, direction: str, entry_px: float, ist_str: str, en
         "live_pts": 0.0,
         "weighted_pts": 0.0,
         "peak_pts": 0.0,
-        "phase": 1,
-        "phase_name": f"PHASE 1: PURE SIGNAL ({'Recovery '+str(lot_mult)+'x' if lot_mult>1 else 'Normal 1x'})",
-        "shield_active": False,
-        "locked_pts": 0.0,
-        "protect_sl": round(st_line_val, 1),
-        "status": "ACTIVE (DUAL-MODE HYBRID)",
+        "status": "ACTIVE (SIGNAL-TO-SIGNAL)",
         "entry_reason": f"{entry_source_label} (Brick: ${box_sz:.0f} | Reversal ST: ${st_line_val:,.1f})",
-        "exit_reason": f"चालू है — +350p पर Breakeven Shield और +{p3_trig}p पर Big Profit Trail ऑन होगा"
+        "exit_reason": f"चालू है — सिग्नल बदलकर {'SELL ▼' if direction=='BUY' else 'BUY ▲'} होने पर ही एग्जिट होगा (ST: ${st_line_val:,.1f})"
     }
     eng["active_trade"] = new_trade
     eng["signal_history"].insert(0, new_trade)
@@ -953,13 +873,19 @@ def open_hybrid_trade_now(eng, direction: str, entry_px: float, ist_str: str, en
     eng["sound_event"] = {"id": time.time(), "type": "BULL" if direction == "BUY" else "BEAR"}
 
     if fire_delta:
-        delta_side = "buy" if direction == "BUY" else "sell"
-        place_delta_demo_order(eng, side=delta_side, size=final_lot_size, reduce_only=False, note=f"Entry {direction} [{lot_mult}x Lot]")
+        act_kind = "FLIP" if is_flip else "OPEN"
+        execute_delta_entry_and_exit(
+            eng,
+            action_kind=act_kind,
+            direction=direction,
+            target_lot=final_lot_size,
+            close_prev_lot=prev_lot_to_close,
+            note=f"{direction} {final_lot_size}L"
+        )
 
-def close_hybrid_trade_at_price(eng, active_tr, exit_px: float, ist_str: str, reason_title: str, detailed_reason: str, fire_delta: bool = True):
+def close_renko_trade_at_price(eng, active_tr, exit_px: float, ist_str: str, reason_title: str, detailed_reason: str):
     move = (exit_px - active_tr["entry"]) if active_tr["type"] == "BUY" else (active_tr["entry"] - exit_px)
     mult_used = int(active_tr.get("lot_mult", 1))
-    lot_used = int(active_tr.get("lot_size", max(1, int(eng.get("delta_base_lot", 1)))))
     weighted_move = round(move * mult_used, 1)
 
     active_tr["live_pts"] = round(move, 1)
@@ -969,7 +895,6 @@ def close_hybrid_trade_at_price(eng, active_tr, exit_px: float, ist_str: str, re
     active_tr["status"] = f"{reason_title} @ ${exit_px:,.1f} ({ist_str})"
     active_tr["exit_reason"] = detailed_reason
 
-    # TRUE DEFICIT CARRY-FORWARD: Only deduct weighted_move from deficit_pts; reset streak ONLY when deficit_pts == 0!
     eng["last_closed_pts"] = round(move, 1)
     if move < 0:
         eng["loss_streak"] = int(eng.get("loss_streak", 0)) + 1
@@ -982,127 +907,9 @@ def close_hybrid_trade_at_price(eng, active_tr, exit_px: float, ist_str: str, re
             eng["deficit_pts"] = 0.0
 
     eng["active_trade"] = None
-    eng["sound_event"] = {"id": time.time(), "type": "EXIT"}
-
-    if fire_delta:
-        close_side = "sell" if active_tr["type"] == "BUY" else "buy"
-        place_delta_demo_order(eng, side=close_side, size=lot_used, reduce_only=True, note=f"Exit {active_tr['type']} [{lot_used} Lot]")
 
 # ============================================================================
-# AI SMART HYBRID COMMENTARY & AUTO-MODEL SELECTION ENGINE
-# ============================================================================
-def hybrid_commentary_backup_brain(ctx, active_trade):
-    px = ctx["px"]
-    rk = ctx["renko"]
-    st_line = rk.get("st_line", px)
-    box_sz = rk.get("box_size", 270.0)
-    rev_b = rk.get("rev_bricks", 2.0)
-    dist_to_flip = abs(px - st_line)
-    next_brick_px = (rk.get("brick_top", px) + box_sz) if rk.get("st_trend", 1) == 1 else (rk.get("brick_bot", px) - box_sz)
-
-    if active_trade is None:
-        return {
-            "headline": f"हाइब्रिड प्रॉफिट बुक हो चुका है — अगला मुख्य Renko ST फ्लिप आते ही 100% अनिवार्य एंट्री ली जाएगी (Reversal Level: ${st_line:,.0f} | {dist_to_flip:.0f} Pts दूर)।",
-            "renko_structure": f"Fixed Brick: ${box_sz:.0f} (Rev: {rev_b:.1f}x = ${box_sz*rev_b:.0f}p) | अगली ब्रिक स्टेप: ${next_brick_px:,.0f} पर।",
-            "extension_check": f"21-EMA: ${rk.get('ema21', 0):,.0f} | 14-RSI: {rk.get('rsi14', 50):.1f} | 3-Bar Power: {rk.get('buy_dom_pct', 50):.0f}% Buy।"
-        }
-
-    hyb = compute_hybrid_protection(active_trade["entry"], active_trade["peak_pts"], active_trade["type"], st_line, active_trade.get("lot_mult", 1))
-    return {
-        "headline": hyb["rule_hi"],
-        "renko_structure": f"Brick Box: ${rk.get('brick_bot', 0):,.0f}–${rk.get('brick_top', 0):,.0f} (Streak #{rk.get('brick_streak', 1)}) | ST Reversal Level: ${st_line:,.1f} ({dist_to_flip:.0f}p दूर)।",
-        "extension_check": f"Active Phase: {hyb['phase_name']} | Lot: {active_trade.get('lot_size', 1)} ({active_trade.get('lot_mult', 1)}x) | RSI: {rk.get('rsi14', 50):.1f}"
-    }
-
-def call_gemini_hybrid_engine(eng, api_key, ctx, active_trade):
-    if active_trade is None:
-        avail = eng.get("available_models", [])
-        top_mod = avail[0] if avail else "gemini-2.5-pro"
-        return hybrid_commentary_backup_brain(ctx, None), f"🟢 {top_mod} (Standby)"
-
-    px = ctx["px"]
-    rk = ctx["renko"]
-    t_type = active_trade["type"]
-    t_mult = active_trade.get("lot_mult", 1)
-    live_pts = active_trade["live_pts"]
-    peak_pts = active_trade["peak_pts"]
-    st_line = rk.get("st_line", px)
-    hyb = compute_hybrid_protection(active_trade["entry"], peak_pts, t_type, st_line, t_mult)
-
-    prompt = f"""
-You are a Quantitative Dual-Mode Smart-Hybrid Renko Trade Manager monitoring an ACTIVE BTCUSDT trade ('AI Renko Supertrend [Core Architecture]').
-Mandatory V26.3 Rules:
-- Pullback Re-Entries are OFF. Every main Renko Supertrend flip signal is taken unconditionally.
-- Current Trade Lot Size: {active_trade.get('lot_size', 1)} Lots ({t_mult}x Recovery Multiplier).
-- Phase 1 (Peak < +350p): Pure Signal-to-Signal (only exit if candle closes beyond Reversal Level `stLevel` = ${st_line:,.1f}).
-- Phase 2 (Peak +350p to +{'549p' if t_mult>1 else '499p'}): Wide-Breathing Breakeven Shield active at ${hyb['protect_sl']:,.1f} (+{hyb['locked_pts']:.1f}p locked) so the trade cannot lose money but has >315p room to run into a big winner.
-- Phase 3 (Peak >= +{'550p' if t_mult>1 else '500p'}): Big Profit Trail active at ${hyb['protect_sl']:,.1f} (150p gap from Peak).
-- Phase 4 (Peak >= +900p): Parabolic Tight Lock active at ${hyb['protect_sl']:,.1f} (110p gap from Peak).
-
-ACTIVE TRADE STATUS:
-- Direction: {t_type} | Entry: ${active_trade['entry']:,.1f} | Current Price: ${px:,.1f}
-- Live PnL: {live_pts:+.1f} pts (Weighted {t_mult}x: {live_pts*t_mult:+.1f} pts) | Peak Profit: +{peak_pts:.1f} pts | Phase: {hyb['phase_name']}
-- Protected Hybrid SL: ${active_trade.get('protect_sl', st_line):,.1f} | Renko Reversal Level (`stLevel`): ${st_line:,.1f}
-- 14-RSI: {rk.get('rsi14', 50):.1f} | 21-EMA Stretch: {rk.get('ema_dist_bricks', 0):.2f} bricks
-
-Return ONLY valid JSON with sharp Hindi explanations:
-{{
-  "headline": "Sharp 1-line Hindi status explaining the current Dual-Mode Hybrid Phase, Peak Profit, and Protected SL level",
-  "renko_structure": "Sharp 1-line Hindi analysis of Brick Box and distance to stLevel (${st_line:,.0f})",
-  "extension_check": "Sharp 1-line Hindi momentum check (RSI, EMA stretch, and recovery outlook)"
-}}
-"""
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 300}
-    }
-
-    models_queue = build_auto_model_queue(eng)
-    for mod in models_queue:
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{mod}:generateContent?key={api_key}"
-            res = requests.post(url, json=payload, timeout=9.0)
-            if res.status_code == 200:
-                parsed = parse_ai_json_safely(res.json()['candidates'][0]['content']['parts'][0]['text'].strip())
-                if parsed:
-                    return parsed, f"🟢 {mod}"
-        except Exception:
-            continue
-
-    return hybrid_commentary_backup_brain(ctx, active_trade), "⚡ In-Built Quant Brain (API Busy)"
-
-def execute_ai_cycle_thread(eng, now_ts, ist_str):
-    if eng.get("ai_busy"):
-        return
-    eng["ai_busy"] = True
-    try:
-        px = eng["px"]
-        if px <= 0:
-            return
-        rk = eng.get("renko", {})
-        ctx = {"time": ist_str, "px": px, "renko": rk}
-        api_key = eng.get("api_key", "").strip()
-
-        if api_key:
-            ai_json, active_mod_str = call_gemini_hybrid_engine(eng, api_key, ctx, eng.get("active_trade"))
-        else:
-            avail = eng.get("available_models", [])
-            fallback_label = f"⚡ Quant Engine ({avail[0]})" if avail else "⚡ In-Built Quant Brain"
-            ai_json, active_mod_str = hybrid_commentary_backup_brain(ctx, eng.get("active_trade")), fallback_label
-
-        eng["active_ai_model"] = active_mod_str
-        eng["ai_status"] = active_mod_str
-        eng["last_report_ts"] = time.time()
-        eng["ai_json_view"].update({
-            "headline": ai_json.get("headline", ""),
-            "renko_structure": ai_json.get("renko_structure", ""),
-            "extension_check": ai_json.get("extension_check", "")
-        })
-    finally:
-        eng["ai_busy"] = False
-
-# ============================================================================
-# 24x7 1-SECOND BACKGROUND WORKER (PURE FLIP ENTRY + DUAL-MODE SHIELD)
+# 24x7 1-SECOND BACKGROUND WORKER (STRICT SIGNAL-TO-SIGNAL FLIPS ONLY)
 # ============================================================================
 def background_worker(eng, worker_id):
     last_used_brick_size = eng.get("fixed_brick_size", 270.0)
@@ -1133,54 +940,15 @@ def background_worker(eng, worker_id):
                     or (user_base_lot != last_used_base_lot)
                 )
 
-                # 1. 1-SECOND DUAL-MODE HYBRID SHIELD (+350p Breakeven & +500p/+550p Big Trail)
+                # Update live PnL and peak for active trade; exit happens ONLY on Renko signal flip
                 act_tr = eng.get("active_trade")
-                rk_now = eng.get("renko", {})
-                st_line_now = rk_now.get("st_line", px)
-
                 if act_tr is not None:
-                    t_mult = act_tr.get("lot_mult", 1)
+                    t_mult = int(act_tr.get("lot_mult", 1))
                     move = (px - act_tr["entry"]) if act_tr["type"] == "BUY" else (act_tr["entry"] - px)
                     act_tr["live_pts"] = round(move, 1)
                     act_tr["weighted_pts"] = round(move * t_mult, 1)
                     act_tr["peak_pts"] = round(max(act_tr["peak_pts"], move), 1)
 
-                    hyb = compute_hybrid_protection(act_tr["entry"], act_tr["peak_pts"], act_tr["type"], st_line_now, t_mult)
-                    prev_phase = act_tr.get("phase", 1)
-                    act_tr["phase"] = hyb["phase"]
-                    act_tr["phase_name"] = hyb["phase_name"]
-
-                    if hyb["shield_active"]:
-                        act_tr["shield_active"] = True
-                        if act_tr["type"] == "BUY":
-                            new_psl = max(act_tr.get("protect_sl", 0.0), hyb["protect_sl"])
-                            act_tr["protect_sl"] = round(new_psl, 1)
-                            act_tr["locked_pts"] = round(act_tr["protect_sl"] - act_tr["entry"], 1)
-                            shield_hit = px <= act_tr["protect_sl"]
-                        else:
-                            old_psl = act_tr.get("protect_sl", 0.0)
-                            new_psl = min(old_psl if old_psl > 0 else 999999.0, hyb["protect_sl"])
-                            act_tr["protect_sl"] = round(new_psl, 1)
-                            act_tr["locked_pts"] = round(act_tr["entry"] - act_tr["protect_sl"], 1)
-                            shield_hit = px >= act_tr["protect_sl"]
-
-                        if hyb["phase"] > prev_phase:
-                            eng["sound_event"] = {"id": now_ts, "type": "TRAIL"}
-
-                        if shield_hit:
-                            booked = act_tr["locked_pts"]
-                            close_hybrid_trade_at_price(
-                                eng, act_tr, px, ist_str,
-                                f"HYBRID PHASE {hyb['phase']} LOCK",
-                                f"🛡️ डुअल-मोड हाइब्रिड लॉक हिट! Peak +{act_tr['peak_pts']:.1f}p से पलटने पर ${act_tr['protect_sl']:,.1f} पर +{booked:.1f}p ({t_mult}x PnL: +{booked*t_mult:.1f}p) सुरक्षित बुक!",
-                                fire_delta=True
-                            )
-                    else:
-                        act_tr["protect_sl"] = round(st_line_now, 1)
-                        dist_now = abs(px - st_line_now)
-                        act_tr["exit_reason"] = f"फेज 1 (Pure Signal): अभी Peak (+{act_tr['peak_pts']:.0f}p) < +350p है — केवल ST Flip (${st_line_now:,.1f} | {dist_now:.0f}p दूर) पर कटेगा"
-
-                # 2. UPDATE CORE RENKO SUPERTREND & MANDATORY FLIP EXECUTION (NO PULLBACK RE-ENTRY)
                 if settings_changed or (now_ts - eng["last_kline_ts"] > 6):
                     rk_data = fetch_core_renko_supertrend(
                         fixed_brick_size=user_brick_sz,
@@ -1200,8 +968,8 @@ def background_worker(eng, worker_id):
                             eng["deficit_pts"] = rk_data.get("sim_deficit_pts", 0.0)
                             eng["last_closed_pts"] = rk_data.get("sim_last_closed_pts", 0.0)
 
-                            if rk_data.get("hybrid_trades"):
-                                eng["signal_history"] = rk_data["hybrid_trades"]
+                            if rk_data.get("trade_records"):
+                                eng["signal_history"] = rk_data["trade_records"]
                                 latest_tr = eng["signal_history"][0]
                                 eng["active_trade"] = latest_tr if "ACTIVE" in latest_tr["status"] else None
                                 if eng["active_trade"]:
@@ -1210,41 +978,50 @@ def background_worker(eng, worker_id):
                                     eng["last_lot_reason"] = eng["active_trade"].get("lot_reason", "")
                             else:
                                 cur_dir = "BUY" if rk_data["st_trend"] == 1 else "SELL"
-                                open_hybrid_trade_now(eng, cur_dir, rk_data["last_flip_price"], rk_data["last_flip_time_str"], f"🔥 Chart Sync {cur_dir}", fire_delta=False)
-                            threading.Thread(target=execute_ai_cycle_thread, args=(eng, now_ts, ist_str), daemon=True).start()
+                                open_renko_trade_now(eng, cur_dir, rk_data["last_flip_price"], rk_data["last_flip_time_str"], f"🔥 Chart Sync {cur_dir}", fire_delta=False)
                         else:
+                            # Signal-to-Signal Flip: close previous trade and open new signal trade with AI 1x-20x lot sizing
                             if rk_data["st_trend"] != prev_rk_trend and rk_data["last_flip_bar_ts"] != eng.get("last_handled_flip_ts"):
                                 eng["last_handled_flip_ts"] = rk_data["last_flip_bar_ts"]
                                 new_dir = "BUY" if rk_data["st_trend"] == 1 else "SELL"
                                 flip_px = rk_data["last_confirmed_close"]
+                                prev_lot_cnt = 0
 
                                 if eng.get("active_trade") is not None:
                                     old_tr = eng["active_trade"]
+                                    prev_lot_cnt = int(old_tr.get("lot_size", user_base_lot))
                                     raw_m = (flip_px - old_tr["entry"]) if old_tr["type"] == "BUY" else (old_tr["entry"] - flip_px)
-                                    close_hybrid_trade_at_price(
-                                        eng, old_tr, flip_px, ist_str,
+                                    close_renko_trade_at_price(
+                                        eng,
+                                        old_tr,
+                                        flip_px,
+                                        ist_str,
                                         f"FLIPPED TO {new_dir}",
-                                        f"विपरीत {new_dir} सिग्नल आने पर ${flip_px:,.1f} पर बंद हुआ (Raw: {raw_m:+.1f}p | {old_tr.get('lot_mult',1)}x Lot PnL: {raw_m*old_tr.get('lot_mult',1):+.1f}p)",
-                                        fire_delta=True
+                                        f"सिग्नल बदलकर {new_dir} होने पर ${flip_px:,.1f} पर बंद हुआ (Raw: {raw_m:+.1f}p | {old_tr.get('lot_mult',1)}x Lot PnL: {raw_m*old_tr.get('lot_mult',1):+.1f}p)"
                                     )
 
-                                open_hybrid_trade_now(eng, new_dir, flip_px, ist_str, f"🔥 Live Renko ST Flip {new_dir} {'▲' if new_dir=='BUY' else '▼'}", fire_delta=True)
-                                threading.Thread(target=execute_ai_cycle_thread, args=(eng, now_ts, ist_str), daemon=True).start()
+                                open_renko_trade_now(
+                                    eng,
+                                    new_dir,
+                                    flip_px,
+                                    ist_str,
+                                    f"🔥 Live Renko ST Flip {new_dir} {'▲' if new_dir=='BUY' else '▼'}",
+                                    fire_delta=True,
+                                    is_flip=True,
+                                    prev_lot_to_close=prev_lot_cnt
+                                )
 
                     elif rk_data and "error" in rk_data:
                         eng["last_err"] = rk_data["error"]
 
                     eng["last_kline_ts"] = now_ts
 
-                if now_ts - eng["last_report_ts"] >= 180 and not eng.get("ai_busy"):
-                    threading.Thread(target=execute_ai_cycle_thread, args=(eng, now_ts, ist_str), daemon=True).start()
-
         except Exception as e:
             eng["last_err"] = str(e)
         time.sleep(1)
 
 @st.cache_resource
-def get_master_engine_v26_3():
+def get_master_engine_v27_0():
     wid = int(time.time() * 1000)
     srv_ip = fetch_server_public_ip()
     eng = {
@@ -1259,13 +1036,13 @@ def get_master_engine_v26_3():
         "loss_streak": 0,
         "deficit_pts": 0.0,
         "last_closed_pts": 0.0,
-        "last_lot_reason": "✅ हर मुख्य रैंकों सिग्नल पर ट्रेड अनिवार्य है — शुरुआती 1x Base Lot सक्रिय।",
+        "last_lot_reason": f"✅ प्योर सिग्नल-टू-सिग्नल मोड — AI ब्रेन पिछले लॉस देखकर 1x से {MAX_LOT_MULTIPLIER}x तक लॉट तय करेगा।",
         "delta_enabled": True,
         "delta_product_id": None,
         "delta_last_status": "⏳ Delta Demo Connecting...",
         "fixed_brick_size": 270.0, "rev_bricks": 2.0,
-        "signal_history": [], "active_trade": None, "ai_busy": False,
-        "last_kline_ts": 0.0, "last_report_ts": 0.0, "last_handled_flip_ts": 0,
+        "signal_history": [], "active_trade": None,
+        "last_kline_ts": 0.0, "last_handled_flip_ts": 0,
         "renko": {
             "box_size": 270.0, "rev_bricks": 2.0,
             "brick_top": 0.0, "brick_bot": 0.0, "brick_dir": 1, "brick_streak": 1,
@@ -1275,19 +1052,13 @@ def get_master_engine_v26_3():
         },
         "available_models": [], "models_fetched": False,
         "active_ai_model": "🔍 Auto-Scanning Models...",
-        "ai_json_view": {
-            "headline": "⏳ Dual-Mode Hybrid (+350p Breakeven & +500p/+550p Trail) + True Deficit Engine सिंक हो रहा है...",
-            "renko_structure": "फिक्स ब्रिक बॉक्स और Reversal Level लोड हो रहा है...",
-            "extension_check": "21-EMA और RSI की गणना हो रही है..."
-        },
-        "ai_status": "🟢 Auto-AI Active",
         "sound_event": {"id": 0.0, "type": "BULL"},
         "api_key": "", "last_err": None
     }
     threading.Thread(target=background_worker, args=(eng, wid), daemon=True).start()
     return eng
 
-eng = get_master_engine_v26_3()
+eng = get_master_engine_v27_0()
 
 try:
     if "GEMINI_API_KEY" in st.secrets:
@@ -1319,7 +1090,7 @@ with ip_col1:
 with ip_col2:
     st.markdown(clean_html(f"""
     <div class='ai-badge-box'>
-        <span>🧠 <b>Active AI Model:</b></span>
+        <span>🧠 <b>AI Lot Brain Model:</b></span>
         <b style='color:#4ade80; font-size:13px;'>{eng.get('active_ai_model', 'Auto-Selecting...')}</b>
     </div>
     """), unsafe_allow_html=True)
@@ -1338,7 +1109,7 @@ with ip_col4:
         threading.Thread(target=auto_verify_delta_demo_wallet, args=(eng,), daemon=True).start()
 
 # ============================================================================
-# TOP CONTROL BAR (BRICK SIZE, REVERSAL, REFRESH & SOUND — PULLBACK RE-ENTRY REMOVED)
+# TOP CONTROL BAR (BRICK SIZE, REVERSAL, CHART REFRESH & SOUND)
 # ============================================================================
 c_brk, c_rev, c_act1, c_snd = st.columns([0.24, 0.24, 0.34, 0.18])
 
@@ -1363,9 +1134,8 @@ with c_rev:
     ))
 
 with c_act1:
-    if st.button("🤖 हाइब्रिड स्टेटस / चार्ट रिफ्रेश"):
+    if st.button("🔄 Renko चार्ट एवं सिग्नल सिंक रिफ्रेश करें"):
         eng["last_kline_ts"] = 0.0
-        threading.Thread(target=execute_ai_cycle_thread, args=(eng, time.time(), get_ist_time_str()), daemon=True).start()
 
 with c_snd:
     sound_enabled = st.checkbox("🔊 साउंड अलर्ट", value=True)
@@ -1395,47 +1165,28 @@ while True:
         st_trend_col = "#4ade80" if rk.get("st_trend", 1) == 1 else "#f87171"
         st_trend_txt = "BULLISH (BUY ▲) 🟢" if rk.get("st_trend", 1) == 1 else "BEARISH (SELL ▼) 🔴"
 
-        cur_hyb = compute_hybrid_protection(
-            act_tr["entry"] if act_tr else eng["px"],
-            act_tr["peak_pts"] if act_tr else 0.0,
-            act_tr["type"] if act_tr else ("BUY" if rk.get("st_trend", 1) == 1 else "SELL"),
-            st_line_px,
-            act_tr.get("lot_mult", 1) if act_tr else eng.get("current_lot_mult", 1)
-        )
-
         if act_tr:
-            t_mult = act_tr.get("lot_mult", 1)
-            t_lots = act_tr.get("lot_size", 1)
-            p3_trig = 550 if t_mult > 1 else 500
+            t_mult = int(act_tr.get("lot_mult", 1))
+            t_lots = int(act_tr.get("lot_size", 1))
+            opp_sig = "SELL ▼" if act_tr["type"] == "BUY" else "BUY ▲"
             banner_cls = "lock-buy" if act_tr["type"] == "BUY" else "lock-sell"
-            if act_tr.get("shield_active"):
-                prot_px = act_tr.get("protect_sl", st_line_px)
-                lck_pts = act_tr.get("locked_pts", 0.0)
-                banner_title = f"🛡️ हाइब्रिड {act_tr['type']} चालू [{t_lots} Lot / {t_mult}x] ({cur_hyb['phase_name']}) — +{lck_pts:.1f}p लॉक!"
-                banner_sub = (
-                    f"एंट्री: ${act_tr['entry']:,.1f} | Peak: <b>+{act_tr['peak_pts']:.1f}p</b> | "
-                    f"प्रोटेक्टेड SL: <b style='color:#facc15;'>${prot_px:,.1f} (+{lck_pts:.1f}p | {t_mult}x = +{lck_pts*t_mult:.0f}p)</b> | "
-                    f"Big Trail Trigger: +{p3_trig}p"
-                )
-            else:
-                pts_to_shield = max(0.0, 350.0 - act_tr["peak_pts"])
-                banner_title = f"{'🟢' if act_tr['type']=='BUY' else '🔴'} डुअल-मोड हाइब्रिड {act_tr['type']} चालू [📦 {t_lots} Lot ({t_mult}x)]"
-                banner_sub = (
-                    f"एंट्री: ${act_tr['entry']:,.1f} | Peak: +{act_tr['peak_pts']:.1f}p (+350p Breakeven में {pts_to_shield:.0f}p बाकी, Big Trail +{p3_trig}p पर) | "
-                    f"Reversal ST: <b>${st_line_px:,.1f} ({st_dist_pts:.0f}p दूर)</b>"
-                )
+            banner_title = f"{'🟢' if act_tr['type']=='BUY' else '🔴'} सिग्नल-टू-सिग्नल {act_tr['type']} चालू [📦 {t_lots} Lot ({t_mult}x / Max {MAX_LOT_MULTIPLIER}x)]"
+            banner_sub = (
+                f"एंट्री: ${act_tr['entry']:,.1f} | Peak: <b>+{act_tr['peak_pts']:.1f}p</b> | "
+                f"एग्जिट शर्त: केवल <b>{opp_sig} सिग्नल (stLevel ${st_line_px:,.1f} | {st_dist_pts:.0f}p दूर)</b>"
+            )
             right_stat_label = f"LIVE PNL ({t_mult}x = {act_tr.get('weighted_pts', act_tr['live_pts']):+.0f}p)"
             right_stat_val = f"{act_tr['live_pts']:+.1f} Pts"
             right_stat_col = "#4ade80" if act_tr["live_pts"] >= 0 else "#f87171"
         else:
             banner_cls = "lock-wait"
-            banner_title = f"🏁 हाइब्रिड प्रॉफिट बुक — अगले मुख्य Renko ST फ्लिप पर 100% अनिवार्य एंट्री होगी ({st_trend_txt})"
-            banner_sub = f"Reversal Level (stLevel): ${st_line_px:,.1f} (प्राइस से {st_dist_pts:.0f} Pts दूर) | कैरी-फॉरवर्ड लॉस डेफिसिट: {-eng.get('deficit_pts', 0.0):+.1f} Pts"
+            banner_title = f"⚪ अगले Renko ST सिग्नल की प्रतीक्षा ({st_trend_txt})"
+            banner_sub = f"Reversal Level (stLevel): ${st_line_px:,.1f} (प्राइस से {st_dist_pts:.0f} Pts दूर) | पेंडिंग लॉस डेफिसिट: {-eng.get('deficit_pts', 0.0):+.1f} Pts"
             right_stat_label = "DISTANCE TO FLIP"
             right_stat_val = f"{st_dist_pts:.0f} Pts"
             right_stat_col = "#facc15"
 
-        svg_chart_html = build_renko_svg_chart(rk, eng["px"], act_tr)
+        svg_chart_html = build_renko_svg_chart(rk, eng["px"])
 
         closed_raw_sum = sum(h["live_pts"] for h in eng["signal_history"] if "ACTIVE" not in h["status"])
         closed_weighted_sum = sum(h.get("weighted_pts", h["live_pts"]) for h in eng["signal_history"] if "ACTIVE" not in h["status"])
@@ -1448,23 +1199,19 @@ while True:
             h_col = "#4ade80" if h["type"] == "BUY" else "#f87171"
             p_col = "#4ade80" if h["live_pts"] >= 0 else "#f87171"
             is_act = "ACTIVE" in h["status"]
-            sts_badge = f"🟢 {h.get('phase_name', 'ACTIVE')}" if is_act else f"🏁 {h['status']}"
-            h_mult = h.get("lot_mult", 1)
-            h_lots = h.get("lot_size", 1)
+            sts_badge = "🟢 ACTIVE (SIGNAL-TO-SIGNAL)" if is_act else f"🏁 {h['status']}"
+            h_mult = int(h.get("lot_mult", 1))
+            h_lots = int(h.get("lot_size", 1))
             w_pts = h.get("weighted_pts", h["live_pts"] * h_mult)
             lot_pill_col = "#facc15" if h_mult > 1 else "#38bdf8"
             lot_tag = f"<span style='background:#1e1b4b; border:1px solid {lot_pill_col}; color:{lot_pill_col}; padding:1px 7px; border-radius:5px; font-size:11px; font-weight:800; margin-left:6px;'>📦 {h_lots} Lot ({h_mult}x)</span>"
-            shield_tag = (
-                f" | <b style='color:#facc15;'>🛡️ Locked: +{h.get('locked_pts', 0):.1f}p (@ ${h.get('protect_sl', 0):,.1f})</b>"
-                if h.get("shield_active") else ""
-            )
 
             hist_cards += f"""
             <div class='item-card {h_cls}' style='display:flex; justify-content:space-between; align-items:center;'>
                 <div>
                     <b style='color:{h_col}; font-size:13.5px;'>{h['open_time']} — {h['type']} @ ${h['entry']:,.1f}</b>
                     {lot_tag}
-                    <span style='font-size:11.5px; color:#facc15; margin-left:6px;'>[{sts_badge}]</span>{shield_tag}<br>
+                    <span style='font-size:11.5px; color:#facc15; margin-left:6px;'>[{sts_badge}]</span><br>
                     <span style='color:#cbd5e1; font-size:12px;'>{h['entry_reason']}</span><br>
                     <span style='color:#e9d5ff; font-size:11.6px;'>🧠 {h.get('lot_reason', '1x Base Lot')}</span><br>
                     <span style='color:#38bdf8; font-size:11.8px;'>{h['exit_reason']}</span>
@@ -1477,23 +1224,22 @@ while True:
             </div>
             """
 
-        cur_ph = cur_hyb["phase"] if act_tr else 0
-        hybrid_roadmap_html = f"""
-        <div class='item-card {"ic-active-stage" if cur_ph == 1 else "ic-warn"}'>
-            <b>⚡ PHASE 1: प्योर सिग्नल-टू-सिग्नल (Peak: 0 से +349 Pts)</b><br>
-            <span style='color:#cbd5e1;'>नियम: Pullback Re-Entry बंद है। हर मुख्य रैंकों फ्लिप पर 100% ट्रेड खुलेगा और +350p से पहले केवल Reversal Level (<b>${st_line_px:,.0f}</b>) पर पलटेगा।</span>
+        ai_guide_html = f"""
+        <div class='item-card ic-bull'>
+            <b>1. प्योर सिग्नल-टू-सिग्नल (Signal-to-Signal Only)</b><br>
+            <span style='color:#cbd5e1;'>कोई बीच का SL या जल्दी AI एग्जिट नहीं है। ट्रेड केवल तभी बंद होगा जब Renko Supertrend विपरीत सिग्नल पर फ्लिप करेगा।</span>
         </div>
-        <div class='item-card {"ic-active-stage" if cur_ph == 2 else "ic-bull"}'>
-            <b>🛡️ PHASE 2: वाइड ब्रेक-ईवन शील्ड (Peak: +350p से +500p [1x] / +550p [2x/3x])</b><br>
-            <span style='color:#cbd5e1;'>नियम: +350p पार होते ही रिस्क ज़ीरो (<b>+25p/+35p कॉस्ट+ लॉक</b>), लेकिन 1 ब्रिक के पुलबैक को झेलने के लिए <b>315p–325p का चौड़ा ब्रीदिंग स्पेस</b> रहेगा ताकि ट्रेड +122p पर जल्दी न कटे!</span>
+        <div class='item-card ic-ai'>
+            <b>2. AI लॉट ब्रेन (1x से {MAX_LOT_MULTIPLIER}x तक लॉट फैसला)</b><br>
+            <span style='color:#cbd5e1;'>हर Renko सिग्नल पर ट्रेड अनिवार्य है। AI पिछले लॉस डेफिसिट और मोमेंटम देखकर <b>1x से {MAX_LOT_MULTIPLIER}x</b> तक लॉट मल्टीप्लायर तय करता है।</span>
         </div>
-        <div class='item-card {"ic-active-stage" if cur_ph == 3 else "ic-bull"}'>
-            <b>🚀 PHASE 3: डुअल-मोड बिग प्रॉफिट ट्रेल (1x: +500p+ | 2x/3x Recovery: +550p+)</b><br>
-            <span style='color:#cbd5e1;'>नियम: बड़ा मूव बनते ही Peak से सिर्फ <b>150 Pts पीछे</b> प्रॉफिट लॉक! रिकवरी ट्रेड में कम से कम <b>+400p Raw (+800p/+1200p Weighted)</b> पक्का बुक।</span>
+        <div class='item-card ic-warn'>
+            <b>3. लॉस रिकवरी और प्रॉफिट रीसेट</b><br>
+            <span style='color:#cbd5e1;'>जब तक पेंडिंग डेफिसिट बाकी है, AI रिकवरी के लिए लॉट बढ़ा सकता है; डेफिसिट <b>0.0 Pts</b> होते ही लॉट वापस <b>1x Base Lot</b> पर आता है।</span>
         </div>
-        <div class='item-card {"ic-active-stage" if cur_ph == 4 else "ic-bull"}'>
-            <b>🔥 PHASE 4: पैराबोलिक टाइट लॉक (Peak: +900 Pts से ऊपर)</b><br>
-            <span style='color:#cbd5e1;'>नियम: +900p+ की बड़ी रैली में Peak से सिर्फ <b>110 Pts पीछे</b> टाइट लॉक (कम से कम <b>+790p+ Raw</b> पक्का बुक)!</span>
+        <div class='item-card ic-ai'>
+            <b>4. ताज़ा AI लॉट निर्णय</b><br>
+            <span style='color:#e9d5ff;'>{eng.get("last_lot_reason", "")}</span>
         </div>
         """
 
@@ -1517,12 +1263,11 @@ while True:
         <div class='chart-box'>
             <div style='display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;'>
                 <span style='font-size:14px; font-weight:900; color:#38bdf8;'>
-                    📈 DUAL-MODE SMART HYBRID RENKO CHART (Brick: ${box_sz:.0f} | Rev: {rev_b:.1f}x = ${box_sz*rev_b:.0f}p)
+                    📈 SIGNAL-TO-SIGNAL RENKO CHART (Brick: ${box_sz:.0f} | Rev: {rev_b:.1f}x = ${box_sz*rev_b:.0f}p)
                 </span>
                 <span style='font-size:12px; color:#cbd5e1;'>
                     <b style='color:#38bdf8;'>━ Price (${eng['px']:,.0f})</b> &nbsp;|&nbsp;
-                    <b style='color:{st_trend_col};'>━ Reversal ST (${st_line_px:,.0f})</b> &nbsp;|&nbsp;
-                    <b style='color:#facc15;'>-- Dual-Mode Lock SL</b>
+                    <b style='color:{st_trend_col};'>━ Reversal ST (${st_line_px:,.0f})</b>
                 </span>
             </div>
             {svg_chart_html}
@@ -1531,22 +1276,22 @@ while True:
         <div class='sub-grid'>
             <div class='card-box'>
                 <div class='card-title'>
-                    <span>🧱 1. लाइव रैंकों एवं डुअल-मोड शील्ड ट्रेस</span>
+                    <span>🧱 1. लाइव रैंकों सिग्नल ट्रेस</span>
                     <span style='color:{st_trend_col};'>{st_trend_txt}</span>
                 </div>
-                <div class='stat-row'><span>विपरीत सिग्नल लेवल (Reversal stLevel):</span><b><span style='color:{st_trend_col};'>${st_line_px:,.1f}</span> (प्राइस से {st_dist_pts:.0f} Pts दूर)</b></div>
-                <div class='stat-row'><span>हाइब्रिड प्रोटेक्टेड SL (+350p BE / +500p+ Trail):</span><b style='color:#facc15;'>{f"${act_tr['protect_sl']:,.1f} (+{act_tr['locked_pts']:.1f}p Locked)" if (act_tr and act_tr.get("shield_active")) else "Waiting for +350p Peak"}</b></div>
+                <div class='stat-row'><span>एग्जिट / फ्लिप लेवल (Reversal stLevel):</span><b><span style='color:{st_trend_col};'>${st_line_px:,.1f}</span> (प्राइस से {st_dist_pts:.0f} Pts दूर)</b></div>
+                <div class='stat-row'><span>एग्जिट मोड:</span><b style='color:#4ade80;'>Signal-to-Signal Only (No Early Exit)</b></div>
                 <div class='stat-row'><span>चालू ब्रिक बॉक्स (Bot – Top):</span><b>${rk.get("brick_bot", 0.0):,.1f} — ${rk.get("brick_top", 0.0):,.1f} (Streak #{rk.get("brick_streak", 1)})</b></div>
                 <div class='stat-row' style='border:none;'><span>अगली ब्रिक बनने का लेवल:</span><b style='color:#38bdf8;'>${next_step_px:,.1f} ({pts_to_next_brick:.0f} Pts दूर)</b></div>
             </div>
 
             <div class='card-box'>
                 <div class='card-title'>
-                    <span>📦 2. कैरी-फॉरवर्ड डेफिसिट एवं AI लॉट ब्रेन</span>
-                    <span style='color:#facc15;'>Active: {eng.get("current_lot_size", 1)} Lot ({eng.get("current_lot_mult", 1)}x)</span>
+                    <span>🧠 2. AI लॉट ब्रेन (1x – {MAX_LOT_MULTIPLIER}x)</span>
+                    <span style='color:#facc15;'>Active: {eng.get("current_lot_size", 1)} Lot ({eng.get("current_lot_mult", 1)}x / Max {MAX_LOT_MULTIPLIER}x)</span>
                 </div>
-                <div class='stat-row'><span>चालू AI मॉडल (Auto-Selected):</span><b style='color:#4ade80;'>{eng.get("active_ai_model", "Auto")}</b></div>
-                <div class='stat-row'><span>कैरी-फॉरवर्ड लॉस डेफिसिट (Streak #{l_streak}):</span><b style='color:{"#f87171" if def_pts > 0 else "#4ade80"};'>{f"-{def_pts:.1f} Pts (Full Recovery Active)" if def_pts > 0 else "0.0 Pts (100% Recovered ✅)"}</b></div>
+                <div class='stat-row'><span>चालू AI मॉडल:</span><b style='color:#4ade80;'>{eng.get("active_ai_model", "Auto")}</b></div>
+                <div class='stat-row'><span>पेंडिंग लॉस डेफिसिट (Streak #{l_streak}):</span><b style='color:{"#f87171" if def_pts > 0 else "#4ade80"};'>{f"-{def_pts:.1f} Pts (Recovery Brain Active)" if def_pts > 0 else "0.0 Pts (Recovered ✅)"}</b></div>
                 <div class='stat-row'><span>24h PnL (1x Raw vs AI Weighted):</span><b>Raw: {closed_raw_sum:+.0f}p | <span style='color:{net_col};'>AI Lot PnL: {closed_weighted_sum:+.0f}p</span></b></div>
                 <div style='font-size:12px; color:#e9d5ff; margin-top:5px; line-height:1.4;'>🧠 <b>AI निर्णय:</b> {eng.get("last_lot_reason", "")}</div>
             </div>
@@ -1557,8 +1302,8 @@ while True:
         <div>
             <div class='top-bar'>
                 <div>
-                    <div style='font-size:19px; font-weight:900; color:#38bdf8;'>⚡ PRO QUANT V26.3 (TRUE DEFICIT RECOVERY + DUAL-MODE HYBRID + DELTA DEMO)</div>
-                    <div style='font-size:12.5px; color:#94a3b8; margin-top:2px;'>🧱 Brick: <b style='color:#facc15;'>${box_sz:.0f}</b> | 🛡️ Dual Shield: <b>+350p BE & +500p/+550p Big Trail</b> | 📦 Active Lot: <b style='color:#facc15;'>{eng.get('current_lot_size',1)} Lot ({eng.get('current_lot_mult',1)}x)</b> | AI Lot PnL: <b style='color:{net_col};'>{closed_weighted_sum:+.1f} Pts ({win_cnt}W/{loss_cnt}L)</b></div>
+                    <div style='font-size:19px; font-weight:900; color:#38bdf8;'>⚡ PRO QUANT V27.0 (SIGNAL-TO-SIGNAL RENKO + AI LOT BRAIN UP TO 20X + DELTA DEMO)</div>
+                    <div style='font-size:12.5px; color:#94a3b8; margin-top:2px;'>🧱 Brick: <b style='color:#facc15;'>${box_sz:.0f}</b> | 🔄 Mode: <b style='color:#4ade80;'>Signal-to-Signal Only</b> | 📦 Active Lot: <b style='color:#facc15;'>{eng.get('current_lot_size',1)} Lot ({eng.get('current_lot_mult',1)}x / Max {MAX_LOT_MULTIPLIER}x)</b> | AI Lot PnL: <b style='color:{net_col};'>{closed_weighted_sum:+.1f} Pts ({win_cnt}W/{loss_cnt}L)</b></div>
                 </div>
                 <div style='text-align:right;'>
                     <div style='font-size:21px; font-weight:900; color:#f8fafc;'>BTC: ${eng['px']:,.1f}</div>
@@ -1571,7 +1316,7 @@ while True:
                     {left_body}
                     <div class='history-panel'>
                         <div style='font-size:14px; font-weight:900; color:#4ade80; margin-bottom:8px; border-bottom:1px solid #334155; padding-bottom:6px; display:flex; justify-content:space-between; flex-wrap:wrap;'>
-                            <span>📜 डुअल-मोड हाइब्रिड + ट्रू कैरी-फॉरवर्ड रिकवरी हिस्ट्री (No Pullback Re-Entries)</span>
+                            <span>📜 सिग्नल-टू-सिग्नल ट्रेड हिस्ट्री (AI Lot Sizing 1x – {MAX_LOT_MULTIPLIER}x)</span>
                             <span style='color:{net_col};'>1x Raw: {closed_raw_sum:+.0f}p | AI Lot Weighted: {closed_weighted_sum:+.1f} Pts ({win_cnt}W / {loss_cnt}L)</span>
                         </div>
                         {hist_cards}
@@ -1579,10 +1324,10 @@ while True:
                 </div>
 
                 <div class='brick-panel'>
-                    <div style='font-size:14.5px; font-weight:900; color:#facc15; margin-bottom:10px; border-bottom:1px solid #334155; padding-bottom:6px;'>
-                        🛡️ 4-फेज डुअल-मोड प्रॉफिट प्रोटेक्शन रोडमैप (+350p BE / +500p–550p Trail)
+                    <div style='font-size:14.5px; font-weight:900; color:#c084fc; margin-bottom:10px; border-bottom:1px solid #334155; padding-bottom:6px;'>
+                        🧠 सिग्नल-टू-सिग्नल एवं AI लॉट ब्रेन (Max {MAX_LOT_MULTIPLIER}x)
                     </div>
-                    {hybrid_roadmap_html}
+                    {ai_guide_html}
                 </div>
             </div>
         </div>
@@ -1590,6 +1335,6 @@ while True:
 
     else:
         err_msg = f" ({eng['last_err']})" if eng.get("last_err") else ""
-        dashboard_slot.warning(f"⏳ 24x7 V26.3 (True Deficit Recovery + Dual-Mode Hybrid Engine) डेटा सिंक कर रहा है... कृपया 2 सेकंड प्रतीक्षा करें।{err_msg}")
+        dashboard_slot.warning(f"⏳ 24x7 V27.0 (Signal-to-Signal + AI Lot Brain Up To 20x) डेटा सिंक कर रहा है... कृपया 2 सेकंड प्रतीक्षा करें।{err_msg}")
 
     time.sleep(1.5)
