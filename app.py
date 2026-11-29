@@ -14,7 +14,7 @@ import hmac
 import hashlib
 from datetime import datetime, timedelta
 
-st.set_page_config(page_title="Pro Quant V27.0 - Signal-to-Signal + AI Lot Brain (Up to 20x) + Delta Demo", layout="wide")
+st.set_page_config(page_title="Pro Quant V27.1 - Hard -350p SL + 3-Step Trail + AI Lot (Max 5x)", layout="wide")
 
 def clean_html(raw_html: str) -> str:
     """Strips leading spaces so Streamlit renders pure HTML/SVG inside a single slot without ghost boxes"""
@@ -48,12 +48,13 @@ st.markdown(clean_html("""
 .stat-row { display: flex; justify-content: space-between; font-size: 13px; padding: 4px 0; border-bottom: 1px dashed #1f2937; }
 .chart-box { background: #0c1220; border: 1px solid #334155; border-top: 3px solid #38bdf8; border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
 .history-panel { background: #111827; border: 1px solid #334155; border-top: 3px solid #22c55e; border-radius: 10px; padding: 12px 14px; height: 360px; overflow-y: auto; }
-.brick-panel { background: #111827; border: 1px solid #334155; border-top: 3px solid #c084fc; border-radius: 10px; padding: 12px 14px; height: auto; }
+.brick-panel { background: #111827; border: 1px solid #334155; border-top: 3px solid #facc15; border-radius: 10px; padding: 12px 14px; height: auto; }
 .item-card { background: #090d16; border: 1px solid #1f2937; padding: 10px 12px; border-radius: 7px; margin-bottom: 8px; font-size: 12.5px; line-height: 1.5; }
 .ic-bull { border-left: 4px solid #22c55e; }
 .ic-bear { border-left: 4px solid #ef4444; }
 .ic-warn { border-left: 4px solid #facc15; }
 .ic-ai { border-left: 4px solid #c084fc; }
+.ic-active-stage { background: #172554; border: 1px solid #38bdf8; border-left: 5px solid #facc15; }
 div.stButton > button { background-color: #1e293b !important; color: #f8fafc !important; border: 1px solid #38bdf8 !important; border-radius: 7px !important; font-weight: 700 !important; width: 100%; margin-top: 2px; }
 div.stButton > button:hover { background-color: #38bdf8 !important; color: #090d16 !important; }
 div[data-baseweb="input"] > div { background-color: #1e293b !important; color: #facc15 !important; border: 1px solid #facc15 !important; border-radius: 7px !important; font-weight: 800 !important; }
@@ -62,12 +63,13 @@ input[type="number"] { color: #facc15 !important; font-weight: 800 !important; }
 """), unsafe_allow_html=True)
 
 # ============================================================================
-# HARDCODED DELTA EXCHANGE DEMO API CREDENTIALS & POSITION-VERIFIED SYNC
+# HARDCODED DELTA EXCHANGE DEMO API CREDENTIALS & CORE RISK CONSTANTS
 # ============================================================================
 HARDCODED_DELTA_API_KEY = "7KBIKEhD3yjFWO7tmW6golXOrbnAQW"
 HARDCODED_DELTA_API_SECRET = "SVGs8vtF6CpNqT0ldyLGgPskGoo7w3QJ24v2ytJqB1CWn2xZIS0U7iBcNFDb"
 
-MAX_LOT_MULTIPLIER = 20
+MAX_LOT_MULTIPLIER = 5
+HARD_INITIAL_SL_PTS = 350.0
 
 DELTA_TESTNET_CANDIDATES = [
     ("India Demo", "https://cdn-ind.testnet.deltaex.org"),
@@ -122,7 +124,7 @@ def _delta_signed_headers(api_key: str, api_secret: str, method: str, path: str,
         "signature": sig,
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "pro-quant-v27-0-s2s-bot"
+        "User-Agent": "pro-quant-v27-1-steplock-bot"
     }
 
 def _get_live_delta_btc_position_size(base_url: str, prod_id: int, api_key: str, api_secret: str):
@@ -259,6 +261,8 @@ def create_sound_b64(tone_type="BULL"):
         notes = [(784, 0.13), (0, 0.03), (1046, 0.15), (0, 0.03), (1318, 0.22)]
     elif tone_type == "BEAR":
         notes = [(659, 0.14), (0, 0.03), (523, 0.14), (0, 0.03), (392, 0.24)]
+    elif tone_type == "TRAIL":
+        notes = [(880, 0.10), (0, 0.03), (1175, 0.16)]
     else:
         notes = [(987, 0.12), (0, 0.03), (659, 0.12), (0, 0.03), (440, 0.22)]
 
@@ -342,7 +346,57 @@ def build_auto_model_queue(eng: dict) -> list:
     return queue
 
 # ============================================================================
-# AI LOT SIZING BRAIN (1x TO 20x BASED ON PAST LOSSES & MOMENTUM)
+# HARD -350p SL + 3-STEP PROFIT LOCK TRAILING CALCULATOR
+# ============================================================================
+def compute_step_lock_sl(entry_px: float, peak_pts: float, trade_type: str, current_sl: float = 0.0) -> dict:
+    """
+    V27.1 Risk & 3-Step Profit Lock Engine:
+    - Stage 0 (Peak < +300p): Hard Initial SL at -350p from entry.
+    - Stage 1 (Peak +300p to +499p): Breakeven+ Lock at Entry + 30p (270p breathing room).
+    - Stage 2 (Peak +500p to +699p): 1-Brick Lock at Entry + 270p.
+    - Stage 3 (Peak >= +700p): Live Trail at Peak - 200p (minimum +500p locked).
+    Never moves SL backward.
+    """
+    if peak_pts >= 700.0:
+        stage = 3
+        locked_pts = round(max(500.0, peak_pts - 200.0), 1)
+        stage_name = "STEP 3: LIVE TRAIL (Peak - 200p)"
+    elif peak_pts >= 500.0:
+        stage = 2
+        locked_pts = 270.0
+        stage_name = "STEP 2: 1-BRICK LOCK (+270p)"
+    elif peak_pts >= 300.0:
+        stage = 1
+        locked_pts = 30.0
+        stage_name = "STEP 1: BREAKEVEN+ (+30p)"
+    else:
+        stage = 0
+        locked_pts = -HARD_INITIAL_SL_PTS
+        stage_name = f"HARD SL (-{HARD_INITIAL_SL_PTS:.0f}p)"
+
+    target_sl = round(entry_px + locked_pts, 1) if trade_type == "BUY" else round(entry_px - locked_pts, 1)
+    prev_sl = float(current_sl or 0.0)
+    if prev_sl > 0:
+        if trade_type == "BUY":
+            final_sl = round(max(prev_sl, target_sl), 1)
+            actual_locked = round(final_sl - entry_px, 1)
+        else:
+            final_sl = round(min(prev_sl, target_sl), 1)
+            actual_locked = round(entry_px - final_sl, 1)
+    else:
+        final_sl = target_sl
+        actual_locked = locked_pts
+
+    return {
+        "stage": stage,
+        "stage_name": stage_name,
+        "sl_px": final_sl,
+        "locked_pts": actual_locked,
+        "is_profit_locked": actual_locked > 0
+    }
+
+# ============================================================================
+# AI LOT SIZING BRAIN (1x TO 5x SAFE CAP BASED ON DEFICIT & MOMENTUM)
 # ============================================================================
 def parse_ai_json_safely(raw_text: str):
     try:
@@ -355,23 +409,17 @@ def parse_ai_json_safely(raw_text: str):
         pass
     return None
 
-def quant_fallback_lot_sizer_20x(new_dir: str, loss_streak: int, deficit_pts: float, last_closed_pts: float, rsi14: float, buy_dom_pct: float, ema_dist_bricks: float, brick_size: float) -> tuple:
-    """
-    Scales lot multiplier dynamically between 1x and 20x to address unrecovered loss deficit
-    while weighting momentum and overextension. Never skips a Renko signal (minimum 1x).
-    """
+def quant_fallback_lot_sizer_5x(new_dir: str, loss_streak: int, deficit_pts: float, last_closed_pts: float, rsi14: float, buy_dom_pct: float, ema_dist_bricks: float) -> tuple:
     if deficit_pts <= 0.0:
         return 1, "✅ पिछला सारा लॉस रिकवर हो चुका है (Deficit: 0p) — स्टैंडर्ड 1x Base Lot से ट्रेड लिया गया।"
 
     fav_dom = buy_dom_pct if new_dir == "BUY" else (100.0 - buy_dom_pct)
-    # Estimate how many points a typical signal flip captures (~1.5x brick size)
-    est_flip_gain = max(150.0, brick_size * 1.4)
-    needed_mult = math.ceil(deficit_pts / est_flip_gain)
+    est_win_pts = 300.0
+    needed_mult = math.ceil(deficit_pts / est_win_pts)
 
-    # Momentum factor between 0.5x and 1.35x
-    mom_factor = 0.5 + (max(0.0, min(100.0, fav_dom)) / 100.0) * 0.85
-    if ema_dist_bricks > 2.6:
-        mom_factor *= 0.7
+    mom_factor = 0.55 + (max(0.0, min(100.0, fav_dom)) / 100.0) * 0.75
+    if ema_dist_bricks > 2.5:
+        mom_factor *= 0.75
 
     raw_mult = int(round(max(2, needed_mult) * mom_factor))
     final_mult = max(1, min(MAX_LOT_MULTIPLIER, raw_mult))
@@ -382,15 +430,10 @@ def quant_fallback_lot_sizer_20x(new_dir: str, loss_streak: int, deficit_pts: fl
     )
 
 def decide_next_lot_multiplier_with_ai(eng: dict, new_dir: str, loss_streak: int, deficit_pts: float, last_closed_pts: float) -> tuple:
-    """
-    Uses Gemini AI brain to decide lot multiplier between 1 and 20 based on past losses
-    and current market/Renko momentum. Every Renko signal is still taken unconditionally.
-    """
     rk = eng.get("renko", {})
     rsi14 = float(rk.get("rsi14", 50.0))
     buy_dom = float(rk.get("buy_dom_pct", 50.0))
     ema_bricks = float(rk.get("ema_dist_bricks", 0.5))
-    brick_size = float(rk.get("box_size", 270.0))
 
     if deficit_pts <= 0.0:
         return 1, "✅ प्रॉफिट रीसेट: पिछला कोई पेंडिंग लॉस बाकी नहीं है (Deficit: 0p) — 1x Base Lot सेट किया गया।"
@@ -398,33 +441,28 @@ def decide_next_lot_multiplier_with_ai(eng: dict, new_dir: str, loss_streak: int
     api_key = eng.get("api_key", "").strip()
     if not api_key:
         eng["active_ai_model"] = "In-Built Quant Brain (No Gemini Key)"
-        return quant_fallback_lot_sizer_20x(new_dir, loss_streak, deficit_pts, last_closed_pts, rsi14, buy_dom, ema_bricks, brick_size)
+        return quant_fallback_lot_sizer_5x(new_dir, loss_streak, deficit_pts, last_closed_pts, rsi14, buy_dom, ema_bricks)
 
     fav_dom = buy_dom if new_dir == "BUY" else (100.0 - buy_dom)
     prompt = f"""
-You are the Lot Sizing & Loss-Recovery Brain for an automated BTCUSDT Signal-to-Signal Renko Supertrend trading bot.
-Trades exit ONLY when the Renko Supertrend signal flips to the opposite direction (NO early exits or fixed point shields).
+You are the Lot Sizing & Loss-Recovery Brain for an automated BTCUSDT Renko Supertrend trading bot.
+Every trade has a hard -350p stop-loss and 3-step trailing (+300p -> +30p BE, +500p -> +270p lock, +700p+ -> Peak-200p live trail).
 Every Renko signal MUST be taken unconditionally.
 
 YOUR SPECIFIC JOB:
-Look at the past losses / unrecovered loss deficit and current market/Renko conditions, and decide how many lots to scale up (`lot_multiplier` from `1` up to `{MAX_LOT_MULTIPLIER}`).
-
-RULES:
-1. `lot_multiplier` MUST be an integer between `1` and `{MAX_LOT_MULTIPLIER}` (inclusive). Never `0` and never above `{MAX_LOT_MULTIPLIER}`.
-2. Base your decision on:
-   - Unrecovered Loss Deficit: `-{deficit_pts:.1f} Points` (Consecutive loss streak: `{loss_streak}`, last closed raw PnL: `{last_closed_pts:+.1f} pts`).
-   - Current Renko & Momentum: Brick size `${brick_size:.0f}`, streak `#{rk.get('brick_streak', 1)}`, favorable 3-bar power `{fav_dom:.1f}%` for `{new_dir}`, 14-RSI `{rsi14:.1f}`, 21-EMA stretch `{ema_bricks:.2f}` bricks.
-3. Scale higher toward `{MAX_LOT_MULTIPLIER}x` when deficit is large and `{new_dir}` momentum is strong/aligned; keep modest (`1x–4x`) if momentum is weak or stretched so over-exposure is controlled across signal-to-signal flips.
+Decide the optimal `lot_multiplier` between `1` and `{MAX_LOT_MULTIPLIER}` (strictly capped at {MAX_LOT_MULTIPLIER}x) based on unrecovered deficit and current momentum:
+- Unrecovered Loss Deficit: `-{deficit_pts:.1f} Points` (Loss Streak: `{loss_streak}`, Last Closed Raw PnL: `{last_closed_pts:+.1f} pts`).
+- Favorable 3-Bar Orderflow Power for `{new_dir}`: `{fav_dom:.1f}%`, 14-RSI: `{rsi14:.1f}`, 21-EMA Stretch: `{ema_bricks:.2f}` bricks.
 
 Return ONLY valid JSON:
 {{
   "lot_multiplier": integer (1 to {MAX_LOT_MULTIPLIER}),
-  "sizing_reason": "Clear 1-line explanation in Hindi of why this 1x-20x lot multiplier was chosen given past losses (-{deficit_pts:.0f}p) and current momentum"
+  "sizing_reason": "Clear 1-line explanation in Hindi of why this 1x-{MAX_LOT_MULTIPLIER}x lot multiplier was chosen"
 }}
 """
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 240}
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 220}
     }
 
     models_queue = build_auto_model_queue(eng)
@@ -443,12 +481,12 @@ Return ONLY valid JSON:
         except Exception:
             continue
 
-    return quant_fallback_lot_sizer_20x(new_dir, loss_streak, deficit_pts, last_closed_pts, rsi14, buy_dom, ema_bricks, brick_size)
+    return quant_fallback_lot_sizer_5x(new_dir, loss_streak, deficit_pts, last_closed_pts, rsi14, buy_dom, ema_bricks)
 
 # ============================================================================
-# PURE SVG LIVE CHART GENERATOR (SIGNAL-TO-SIGNAL + REVERSAL ST LEVEL)
+# PURE SVG LIVE CHART GENERATOR (WITH HARD SL & STEP-LOCK SL LINE)
 # ============================================================================
-def build_renko_svg_chart(rk: dict, live_px: float) -> str:
+def build_renko_svg_chart(rk: dict, live_px: float, active_tr: dict) -> str:
     pts = rk.get("chart_points", [])
     if len(pts) < 5:
         return "<div style='text-align:center; color:#64748b; padding:60px;'>📊 लाइव चार्ट डेटा तैयार हो रहा है...</div>"
@@ -462,6 +500,8 @@ def build_renko_svg_chart(rk: dict, live_px: float) -> str:
     for p in pts:
         all_y.extend([p["close"], p["st"]])
     all_y.extend([live_px, rk.get("brick_top", live_px), rk.get("brick_bot", live_px), rk.get("st_line", live_px)])
+    if active_tr and float(active_tr.get("sl_px", 0.0) or 0.0) > 0:
+        all_y.append(float(active_tr["sl_px"]))
 
     min_y = min(all_y)
     max_y = max(all_y)
@@ -497,6 +537,19 @@ def build_renko_svg_chart(rk: dict, live_px: float) -> str:
         f"<line x1='{pad_l}' y1='{y_btop:.1f}' x2='{w - pad_r}' y2='{y_btop:.1f}' stroke='#14b8a6' stroke-dasharray='4,4' stroke-width='1' opacity='0.6'/>"
         f"<line x1='{pad_l}' y1='{y_bbot:.1f}' x2='{w - pad_r}' y2='{y_bbot:.1f}' stroke='#f97316' stroke-dasharray='4,4' stroke-width='1' opacity='0.6'/>"
     )
+
+    sl_svg = ""
+    if active_tr and float(active_tr.get("sl_px", 0.0) or 0.0) > 0:
+        sl_val = float(active_tr["sl_px"])
+        y_sl = to_y(sl_val)
+        is_prof_lock = active_tr.get("sl_stage", 0) > 0
+        sl_col = "#facc15" if is_prof_lock else "#f97316"
+        sl_lbl = f"Lock ${sl_val:,.0f}" if is_prof_lock else f"SL ${sl_val:,.0f}"
+        sl_svg = (
+            f"<line x1='{pad_l}' y1='{y_sl:.1f}' x2='{w - pad_r}' y2='{y_sl:.1f}' stroke='{sl_col}' stroke-dasharray='6,3' stroke-width='2.0'/>"
+            f"<rect x='{w - pad_r + 2}' y='{y_sl - 9:.1f}' width='80' height='18' rx='4' fill='{sl_col}'/>"
+            f"<text x='{w - pad_r + 42}' y='{y_sl + 4:.1f}' fill='#090d16' font-size='10' font-weight='bold' text-anchor='middle'>{sl_lbl}</text>"
+        )
 
     price_coords = []
     st_segments = ""
@@ -544,6 +597,7 @@ def build_renko_svg_chart(rk: dict, live_px: float) -> str:
         {grid_svg}
         {brick_guides}
         {st_segments}
+        {sl_svg}
         {price_poly}
         {markers_svg}
         {live_tags}
@@ -551,7 +605,7 @@ def build_renko_svg_chart(rk: dict, live_px: float) -> str:
     """
 
 # ============================================================================
-# CORE ARCHITECTURE: PURE SIGNAL-TO-SIGNAL RENKO SUPERTREND (1x TO 20x LOT)
+# CORE ARCHITECTURE: RENKO SUPERTREND + HARD -350p SL + 3-STEP TRAILING
 # ============================================================================
 HYPERLIQUID_URL = "https://api.hyperliquid.xyz/info"
 
@@ -581,12 +635,6 @@ def fetch_live_btc_price():
     return None
 
 def fetch_core_renko_supertrend(fixed_brick_size: float = 270.0, rev_bricks: float = 2.0, base_lot: int = 1):
-    """
-    Pure Signal-to-Signal Renko Supertrend Simulator:
-    - Trades open on every Renko Supertrend flip (BUY <-> SELL).
-    - Trades exit ONLY when the Renko signal flips to the opposite direction (no intermediate SL or early AI exit).
-    - Lot multiplier scales dynamically from 1x up to 20x based on unrecovered loss deficit & momentum.
-    """
     try:
         brick_size = max(10.0, float(fixed_brick_size))
         rev_mult = max(0.5, float(rev_bricks))
@@ -739,16 +787,40 @@ def fetch_core_renko_supertrend(fixed_brick_size: float = 270.0, rev_bricks: flo
             b_ist_short = (datetime.utcfromtimestamp(bar_times[i] / 1000.0) + timedelta(hours=5, minutes=30)).strftime('%I:%M %p')
             b_ist_full = (datetime.utcfromtimestamp(bar_times[i] / 1000.0) + timedelta(hours=5, minutes=30)).strftime('%I:%M:%S %p')
 
+            # 1. Manage running trade with Hard -350p SL & 3-Step Profit Lock
             if trade_records and "ACTIVE" in trade_records[-1]["status"] and not (bar_buy_sig or bar_sell_sig):
                 cur_t = trade_records[-1]
                 t_mult = cur_t.get("lot_mult", 1)
-                fav_px = h_bar if cur_t["type"] == "BUY" else l_bar
-                cur_fav = (fav_px - cur_t["entry"]) if cur_t["type"] == "BUY" else (cur_t["entry"] - fav_px)
-                cur_t["peak_pts"] = round(max(cur_t["peak_pts"], cur_fav), 1)
-                cur_t["live_pts"] = round((c - cur_t["entry"]) if cur_t["type"] == "BUY" else (cur_t["entry"] - c), 1)
-                cur_t["weighted_pts"] = round(cur_t["live_pts"] * t_mult, 1)
+                cur_sl = float(cur_t.get("sl_px", 0.0) or 0.0)
 
-            # Signal-to-Signal: Exit previous trade ONLY when opposite Renko signal triggers
+                if cur_sl > 0:
+                    sl_hit = (l_bar <= cur_sl) if cur_t["type"] == "BUY" else (h_bar >= cur_sl)
+                    if sl_hit:
+                        booked_pts = round((cur_sl - cur_t["entry"]) if cur_t["type"] == "BUY" else (cur_t["entry"] - cur_sl), 1)
+                        cur_t["live_pts"] = booked_pts
+                        cur_t["close_time"] = b_ist_full
+                        if cur_t.get("sl_stage", 0) > 0:
+                            cur_t["status"] = f"STEP {cur_t['sl_stage']} TRAIL HIT @ ${cur_sl:,.1f} ({b_ist_short})"
+                            cur_t["exit_reason"] = f"🛡️ {cur_t['sl_stage_name']} हिट! Peak +{cur_t['peak_pts']:.1f}p से पलटने पर ${cur_sl:,.1f} पर {booked_pts:+.1f}p ({t_mult}x PnL: {booked_pts*t_mult:+.1f}p) सुरक्षित बुक!"
+                        else:
+                            cur_t["status"] = f"HARD SL (-350p) HIT @ ${cur_sl:,.1f} ({b_ist_short})"
+                            cur_t["exit_reason"] = f"🛑 हार्ड स्टॉप-लॉस (-350p) हिट! बड़ा नुकसान रोकने के लिए ${cur_sl:,.1f} पर बंद हुआ ({t_mult}x PnL: {booked_pts*t_mult:+.1f}p)।"
+                        _record_closed_trade_outcome(cur_t)
+
+                if "ACTIVE" in cur_t["status"]:
+                    fav_px = h_bar if cur_t["type"] == "BUY" else l_bar
+                    cur_fav = (fav_px - cur_t["entry"]) if cur_t["type"] == "BUY" else (cur_t["entry"] - fav_px)
+                    cur_t["peak_pts"] = round(max(cur_t["peak_pts"], cur_fav), 1)
+                    cur_t["live_pts"] = round((c - cur_t["entry"]) if cur_t["type"] == "BUY" else (cur_t["entry"] - c), 1)
+                    cur_t["weighted_pts"] = round(cur_t["live_pts"] * t_mult, 1)
+
+                    sl_info = compute_step_lock_sl(cur_t["entry"], cur_t["peak_pts"], cur_t["type"], cur_t.get("sl_px", 0.0))
+                    cur_t["sl_px"] = sl_info["sl_px"]
+                    cur_t["sl_stage"] = sl_info["stage"]
+                    cur_t["sl_stage_name"] = sl_info["stage_name"]
+                    cur_t["locked_pts"] = sl_info["locked_pts"]
+
+            # 2. Core Renko ST Flip Signal (100% Mandatory Entry)
             if bar_buy_sig or bar_sell_sig:
                 last_flip_bar_ts = bar_times[i]
                 last_flip_price = c
@@ -766,7 +838,8 @@ def fetch_core_renko_supertrend(fixed_brick_size: float = 270.0, rev_bricks: flo
                     _record_closed_trade_outcome(prev_tr)
 
                 eb_now = abs(c - ema_arr[i]) / max(1.0, brick_size)
-                m_mult, m_reason = quant_fallback_lot_sizer_20x(sig_dir, sim_loss_streak, sim_deficit_pts, sim_last_closed_pts, rsi_arr[i], dom_arr[i], eb_now, brick_size)
+                m_mult, m_reason = quant_fallback_lot_sizer_5x(sig_dir, sim_loss_streak, sim_deficit_pts, sim_last_closed_pts, rsi_arr[i], dom_arr[i], eb_now)
+                init_sl = compute_step_lock_sl(c, 0.0, sig_dir, 0.0)
 
                 trade_records.append({
                     "open_ts": bar_times[i] / 1000.0,
@@ -777,12 +850,16 @@ def fetch_core_renko_supertrend(fixed_brick_size: float = 270.0, rev_bricks: flo
                     "lot_mult": m_mult,
                     "lot_size": base_lot_int * m_mult,
                     "lot_reason": m_reason,
+                    "sl_px": init_sl["sl_px"],
+                    "sl_stage": init_sl["stage"],
+                    "sl_stage_name": init_sl["stage_name"],
+                    "locked_pts": init_sl["locked_pts"],
                     "live_pts": 0.0,
                     "weighted_pts": 0.0,
                     "peak_pts": 0.0,
-                    "status": "ACTIVE (SIGNAL-TO-SIGNAL)",
-                    "entry_reason": f"🔥 Renko ST {sig_dir} Signal (Brick: ${brick_size:.0f} | Reversal ST: ${st_level:,.1f})",
-                    "exit_reason": f"चालू है — केवल विपरीत सिग्नल ({'SELL ▼' if sig_dir=='BUY' else 'BUY ▲'} @ ${st_level:,.1f}) आने पर ही बंद होगा"
+                    "status": "ACTIVE (STEP-LOCK)",
+                    "entry_reason": f"🔥 Renko ST {sig_dir} Signal (Brick: ${brick_size:.0f} | Hard SL: ${init_sl['sl_px']:,.1f})",
+                    "exit_reason": f"चालू है — Hard SL: ${init_sl['sl_px']:,.1f} (-350p) | +300p पर BE (+30p), +500p पर +270p, +700p+ पर Live Trail"
                 })
 
             if i >= len(closes) - 240 or bar_buy_sig or bar_sell_sig:
@@ -832,11 +909,10 @@ def fetch_core_renko_supertrend(fixed_brick_size: float = 270.0, rev_bricks: flo
         return {"error": str(e)}
 
 # ============================================================================
-# LIVE TRADE OPENER & FLIP CLOSER (SIGNAL-TO-SIGNAL + AI 1x-20x LOT BRAIN)
+# LIVE TRADE OPENER & CLOSER (HARD -350p SL + 3-STEP TRAIL + DELTA SYNC)
 # ============================================================================
 def open_renko_trade_now(eng, direction: str, entry_px: float, ist_str: str, entry_source_label: str, fire_delta: bool = True, is_flip: bool = False, prev_lot_to_close: int = 0):
     rk = eng.get("renko", {})
-    st_line_val = rk.get("st_line", entry_px)
     box_sz = rk.get("box_size", 270.0)
     base_lot = max(1, int(eng.get("delta_base_lot", 1)))
 
@@ -846,6 +922,7 @@ def open_renko_trade_now(eng, direction: str, entry_px: float, ist_str: str, ent
 
     lot_mult, lot_reason = decide_next_lot_multiplier_with_ai(eng, direction, loss_streak, deficit_pts, last_closed_pts)
     final_lot_size = base_lot * lot_mult
+    init_sl = compute_step_lock_sl(entry_px, 0.0, direction, 0.0)
 
     eng["current_lot_mult"] = lot_mult
     eng["current_lot_size"] = final_lot_size
@@ -860,12 +937,16 @@ def open_renko_trade_now(eng, direction: str, entry_px: float, ist_str: str, ent
         "lot_mult": lot_mult,
         "lot_size": final_lot_size,
         "lot_reason": lot_reason,
+        "sl_px": init_sl["sl_px"],
+        "sl_stage": init_sl["stage"],
+        "sl_stage_name": init_sl["stage_name"],
+        "locked_pts": init_sl["locked_pts"],
         "live_pts": 0.0,
         "weighted_pts": 0.0,
         "peak_pts": 0.0,
-        "status": "ACTIVE (SIGNAL-TO-SIGNAL)",
-        "entry_reason": f"{entry_source_label} (Brick: ${box_sz:.0f} | Reversal ST: ${st_line_val:,.1f})",
-        "exit_reason": f"चालू है — सिग्नल बदलकर {'SELL ▼' if direction=='BUY' else 'BUY ▲'} होने पर ही एग्जिट होगा (ST: ${st_line_val:,.1f})"
+        "status": "ACTIVE (STEP-LOCK)",
+        "entry_reason": f"{entry_source_label} (Brick: ${box_sz:.0f} | Hard SL: ${init_sl['sl_px']:,.1f})",
+        "exit_reason": f"चालू है — Hard SL: ${init_sl['sl_px']:,.1f} (-350p) | +300p पर BE (+30p), +500p पर +270p, +700p+ पर Live Trail"
     }
     eng["active_trade"] = new_trade
     eng["signal_history"].insert(0, new_trade)
@@ -883,9 +964,10 @@ def open_renko_trade_now(eng, direction: str, entry_px: float, ist_str: str, ent
             note=f"{direction} {final_lot_size}L"
         )
 
-def close_renko_trade_at_price(eng, active_tr, exit_px: float, ist_str: str, reason_title: str, detailed_reason: str):
+def close_renko_trade_at_price(eng, active_tr, exit_px: float, ist_str: str, reason_title: str, detailed_reason: str, fire_delta: bool = True, defer_delta_for_flip: bool = False):
     move = (exit_px - active_tr["entry"]) if active_tr["type"] == "BUY" else (active_tr["entry"] - exit_px)
     mult_used = int(active_tr.get("lot_mult", 1))
+    lot_used = int(active_tr.get("lot_size", max(1, int(eng.get("delta_base_lot", 1)))))
     weighted_move = round(move * mult_used, 1)
 
     active_tr["live_pts"] = round(move, 1)
@@ -907,9 +989,20 @@ def close_renko_trade_at_price(eng, active_tr, exit_px: float, ist_str: str, rea
             eng["deficit_pts"] = 0.0
 
     eng["active_trade"] = None
+    eng["sound_event"] = {"id": time.time(), "type": "EXIT"}
+
+    if fire_delta and not defer_delta_for_flip:
+        execute_delta_entry_and_exit(
+            eng,
+            action_kind="CLOSE_ONLY",
+            direction=active_tr["type"],
+            target_lot=0,
+            close_prev_lot=lot_used,
+            note=f"Close {active_tr['type']}"
+        )
 
 # ============================================================================
-# 24x7 1-SECOND BACKGROUND WORKER (STRICT SIGNAL-TO-SIGNAL FLIPS ONLY)
+# 24x7 1-SECOND BACKGROUND WORKER (HARD -350p SL + 3-STEP TRAIL GUARD)
 # ============================================================================
 def background_worker(eng, worker_id):
     last_used_brick_size = eng.get("fixed_brick_size", 270.0)
@@ -940,7 +1033,7 @@ def background_worker(eng, worker_id):
                     or (user_base_lot != last_used_base_lot)
                 )
 
-                # Update live PnL and peak for active trade; exit happens ONLY on Renko signal flip
+                # 1. 1-SECOND HARD -350p SL & 3-STEP TRAILING GUARD
                 act_tr = eng.get("active_trade")
                 if act_tr is not None:
                     t_mult = int(act_tr.get("lot_mult", 1))
@@ -949,6 +1042,39 @@ def background_worker(eng, worker_id):
                     act_tr["weighted_pts"] = round(move * t_mult, 1)
                     act_tr["peak_pts"] = round(max(act_tr["peak_pts"], move), 1)
 
+                    prev_stage = int(act_tr.get("sl_stage", 0))
+                    sl_info = compute_step_lock_sl(act_tr["entry"], act_tr["peak_pts"], act_tr["type"], act_tr.get("sl_px", 0.0))
+                    act_tr["sl_px"] = sl_info["sl_px"]
+                    act_tr["sl_stage"] = sl_info["stage"]
+                    act_tr["sl_stage_name"] = sl_info["stage_name"]
+                    act_tr["locked_pts"] = sl_info["locked_pts"]
+
+                    if sl_info["stage"] > prev_stage:
+                        eng["sound_event"] = {"id": now_ts, "type": "TRAIL"}
+
+                    cur_sl = float(act_tr["sl_px"])
+                    sl_hit = (px <= cur_sl) if act_tr["type"] == "BUY" else (px >= cur_sl)
+
+                    if sl_hit:
+                        if sl_info["stage"] > 0:
+                            r_title = f"STEP {sl_info['stage']} TRAIL HIT"
+                            r_detail = f"🛡️ {sl_info['stage_name']} हिट! Peak +{act_tr['peak_pts']:.1f}p से पलटने पर ${px:,.1f} पर {move:+.1f}p ({t_mult}x PnL: {move*t_mult:+.1f}p) सुरक्षित बुक!"
+                        else:
+                            r_title = "HARD SL (-350p) HIT"
+                            r_detail = f"🛑 हार्ड स्टॉप-लॉस (-350p) हिट! बड़ा नुकसान रोकने के लिए ${px:,.1f} पर बंद हुआ ({t_mult}x PnL: {move*t_mult:+.1f}p)।"
+
+                        close_renko_trade_at_price(
+                            eng,
+                            act_tr,
+                            px,
+                            ist_str,
+                            r_title,
+                            r_detail,
+                            fire_delta=True,
+                            defer_delta_for_flip=False
+                        )
+
+                # 2. UPDATE CORE RENKO SUPERTREND & MANDATORY FLIP EXECUTION
                 if settings_changed or (now_ts - eng["last_kline_ts"] > 6):
                     rk_data = fetch_core_renko_supertrend(
                         fixed_brick_size=user_brick_sz,
@@ -980,7 +1106,6 @@ def background_worker(eng, worker_id):
                                 cur_dir = "BUY" if rk_data["st_trend"] == 1 else "SELL"
                                 open_renko_trade_now(eng, cur_dir, rk_data["last_flip_price"], rk_data["last_flip_time_str"], f"🔥 Chart Sync {cur_dir}", fire_delta=False)
                         else:
-                            # Signal-to-Signal Flip: close previous trade and open new signal trade with AI 1x-20x lot sizing
                             if rk_data["st_trend"] != prev_rk_trend and rk_data["last_flip_bar_ts"] != eng.get("last_handled_flip_ts"):
                                 eng["last_handled_flip_ts"] = rk_data["last_flip_bar_ts"]
                                 new_dir = "BUY" if rk_data["st_trend"] == 1 else "SELL"
@@ -997,7 +1122,9 @@ def background_worker(eng, worker_id):
                                         flip_px,
                                         ist_str,
                                         f"FLIPPED TO {new_dir}",
-                                        f"सिग्नल बदलकर {new_dir} होने पर ${flip_px:,.1f} पर बंद हुआ (Raw: {raw_m:+.1f}p | {old_tr.get('lot_mult',1)}x Lot PnL: {raw_m*old_tr.get('lot_mult',1):+.1f}p)"
+                                        f"सिग्नल बदलकर {new_dir} होने पर ${flip_px:,.1f} पर बंद हुआ (Raw: {raw_m:+.1f}p | {old_tr.get('lot_mult',1)}x Lot PnL: {raw_m*old_tr.get('lot_mult',1):+.1f}p)",
+                                        fire_delta=True,
+                                        defer_delta_for_flip=True
                                     )
 
                                 open_renko_trade_now(
@@ -1007,7 +1134,7 @@ def background_worker(eng, worker_id):
                                     ist_str,
                                     f"🔥 Live Renko ST Flip {new_dir} {'▲' if new_dir=='BUY' else '▼'}",
                                     fire_delta=True,
-                                    is_flip=True,
+                                    is_flip=(prev_lot_cnt > 0),
                                     prev_lot_to_close=prev_lot_cnt
                                 )
 
@@ -1021,7 +1148,7 @@ def background_worker(eng, worker_id):
         time.sleep(1)
 
 @st.cache_resource
-def get_master_engine_v27_0():
+def get_master_engine_v27_1():
     wid = int(time.time() * 1000)
     srv_ip = fetch_server_public_ip()
     eng = {
@@ -1036,7 +1163,7 @@ def get_master_engine_v27_0():
         "loss_streak": 0,
         "deficit_pts": 0.0,
         "last_closed_pts": 0.0,
-        "last_lot_reason": f"✅ प्योर सिग्नल-टू-सिग्नल मोड — AI ब्रेन पिछले लॉस देखकर 1x से {MAX_LOT_MULTIPLIER}x तक लॉट तय करेगा।",
+        "last_lot_reason": f"✅ -350p हार्ड SL + 3-स्टेप ट्रेलिंग सक्रिय — AI ब्रेन 1x से {MAX_LOT_MULTIPLIER}x तक लॉट तय करेगा।",
         "delta_enabled": True,
         "delta_product_id": None,
         "delta_last_status": "⏳ Delta Demo Connecting...",
@@ -1058,7 +1185,7 @@ def get_master_engine_v27_0():
     threading.Thread(target=background_worker, args=(eng, wid), daemon=True).start()
     return eng
 
-eng = get_master_engine_v27_0()
+eng = get_master_engine_v27_1()
 
 try:
     if "GEMINI_API_KEY" in st.secrets:
@@ -1168,25 +1295,29 @@ while True:
         if act_tr:
             t_mult = int(act_tr.get("lot_mult", 1))
             t_lots = int(act_tr.get("lot_size", 1))
-            opp_sig = "SELL ▼" if act_tr["type"] == "BUY" else "BUY ▲"
+            cur_sl = float(act_tr.get("sl_px", 0.0))
+            cur_stg = int(act_tr.get("sl_stage", 0))
+            lck_pts = float(act_tr.get("locked_pts", -HARD_INITIAL_SL_PTS))
+            sl_color = "#facc15" if cur_stg > 0 else "#f97316"
             banner_cls = "lock-buy" if act_tr["type"] == "BUY" else "lock-sell"
-            banner_title = f"{'🟢' if act_tr['type']=='BUY' else '🔴'} सिग्नल-टू-सिग्नल {act_tr['type']} चालू [📦 {t_lots} Lot ({t_mult}x / Max {MAX_LOT_MULTIPLIER}x)]"
+            banner_title = f"{'🟢' if act_tr['type']=='BUY' else '🔴'} {act_tr['type']} चालू [📦 {t_lots} Lot ({t_mult}x / Max {MAX_LOT_MULTIPLIER}x)] — {act_tr.get('sl_stage_name', 'HARD SL')}"
             banner_sub = (
                 f"एंट्री: ${act_tr['entry']:,.1f} | Peak: <b>+{act_tr['peak_pts']:.1f}p</b> | "
-                f"एग्जिट शर्त: केवल <b>{opp_sig} सिग्नल (stLevel ${st_line_px:,.1f} | {st_dist_pts:.0f}p दूर)</b>"
+                f"सक्रिय SL: <b style='color:{sl_color};'>${cur_sl:,.1f} ({lck_pts:+.1f}p)</b> | "
+                f"Reversal ST: <b>${st_line_px:,.1f} ({st_dist_pts:.0f}p दूर)</b>"
             )
             right_stat_label = f"LIVE PNL ({t_mult}x = {act_tr.get('weighted_pts', act_tr['live_pts']):+.0f}p)"
             right_stat_val = f"{act_tr['live_pts']:+.1f} Pts"
             right_stat_col = "#4ade80" if act_tr["live_pts"] >= 0 else "#f87171"
         else:
             banner_cls = "lock-wait"
-            banner_title = f"⚪ अगले Renko ST सिग्नल की प्रतीक्षा ({st_trend_txt})"
+            banner_title = f"🏁 ट्रेड बंद — अगले Renko ST सिग्नल की प्रतीक्षा ({st_trend_txt})"
             banner_sub = f"Reversal Level (stLevel): ${st_line_px:,.1f} (प्राइस से {st_dist_pts:.0f} Pts दूर) | पेंडिंग लॉस डेफिसिट: {-eng.get('deficit_pts', 0.0):+.1f} Pts"
             right_stat_label = "DISTANCE TO FLIP"
             right_stat_val = f"{st_dist_pts:.0f} Pts"
             right_stat_col = "#facc15"
 
-        svg_chart_html = build_renko_svg_chart(rk, eng["px"])
+        svg_chart_html = build_renko_svg_chart(rk, eng["px"], act_tr)
 
         closed_raw_sum = sum(h["live_pts"] for h in eng["signal_history"] if "ACTIVE" not in h["status"])
         closed_weighted_sum = sum(h.get("weighted_pts", h["live_pts"]) for h in eng["signal_history"] if "ACTIVE" not in h["status"])
@@ -1199,7 +1330,7 @@ while True:
             h_col = "#4ade80" if h["type"] == "BUY" else "#f87171"
             p_col = "#4ade80" if h["live_pts"] >= 0 else "#f87171"
             is_act = "ACTIVE" in h["status"]
-            sts_badge = "🟢 ACTIVE (SIGNAL-TO-SIGNAL)" if is_act else f"🏁 {h['status']}"
+            sts_badge = f"🟢 {h.get('sl_stage_name', 'ACTIVE')}" if is_act else f"🏁 {h['status']}"
             h_mult = int(h.get("lot_mult", 1))
             h_lots = int(h.get("lot_size", 1))
             w_pts = h.get("weighted_pts", h["live_pts"] * h_mult)
@@ -1224,28 +1355,30 @@ while True:
             </div>
             """
 
-        ai_guide_html = f"""
-        <div class='item-card ic-bull'>
-            <b>1. प्योर सिग्नल-टू-सिग्नल (Signal-to-Signal Only)</b><br>
-            <span style='color:#cbd5e1;'>कोई बीच का SL या जल्दी AI एग्जिट नहीं है। ट्रेड केवल तभी बंद होगा जब Renko Supertrend विपरीत सिग्नल पर फ्लिप करेगा।</span>
+        cur_stg_idx = int(act_tr.get("sl_stage", -1)) if act_tr else -1
+        roadmap_html = f"""
+        <div class='item-card {"ic-active-stage" if cur_stg_idx == 0 else "ic-bear"}'>
+            <b>🛑 HARD INITIAL SL: -350 Pts (लॉस की सख्त सीमा)</b><br>
+            <span style='color:#cbd5e1;'>एंट्री लेते ही -350p पर हार्ड SL लग जाएगा, ताकि कोई भी ट्रेड -600p/-700p का बड़ा नुकसान न दे।</span>
         </div>
-        <div class='item-card ic-ai'>
-            <b>2. AI लॉट ब्रेन (1x से {MAX_LOT_MULTIPLIER}x तक लॉट फैसला)</b><br>
-            <span style='color:#cbd5e1;'>हर Renko सिग्नल पर ट्रेड अनिवार्य है। AI पिछले लॉस डेफिसिट और मोमेंटम देखकर <b>1x से {MAX_LOT_MULTIPLIER}x</b> तक लॉट मल्टीप्लायर तय करता है।</span>
+        <div class='item-card {"ic-active-stage" if cur_stg_idx == 1 else "ic-warn"}'>
+            <b>🛡️ STEP 1: Peak +300p ➔ SL: Entry +30p (Breakeven+)</b><br>
+            <span style='color:#cbd5e1;'>+300p पार होते ही ट्रेड लॉस-फ्री हो जाएगा और सामान्य पुलबैक के लिए 270p की जगह रहेगी।</span>
         </div>
-        <div class='item-card ic-warn'>
-            <b>3. लॉस रिकवरी और प्रॉफिट रीसेट</b><br>
-            <span style='color:#cbd5e1;'>जब तक पेंडिंग डेफिसिट बाकी है, AI रिकवरी के लिए लॉट बढ़ा सकता है; डेफिसिट <b>0.0 Pts</b> होते ही लॉट वापस <b>1x Base Lot</b> पर आता है।</span>
+        <div class='item-card {"ic-active-stage" if cur_stg_idx == 2 else "ic-bull"}'>
+            <b>🚀 STEP 2: Peak +500p ➔ SL: Entry +270p (1 Brick Lock)</b><br>
+            <span style='color:#cbd5e1;'>+500p पार होते ही कम से कम 1 पूरी ब्रिक (+270p) का पक्का मुनाफा जेब में लॉक हो जाएगा।</span>
         </div>
-        <div class='item-card ic-ai'>
-            <b>4. ताज़ा AI लॉट निर्णय</b><br>
-            <span style='color:#e9d5ff;'>{eng.get("last_lot_reason", "")}</span>
+        <div class='item-card {"ic-active-stage" if cur_stg_idx == 3 else "ic-bull"}'>
+            <b>🔥 STEP 3: Peak +700p+ ➔ Live Trail (Peak - 200p)</b><br>
+            <span style='color:#cbd5e1;'>+700p पर कम से कम +500p पक्का बुक, और +1200p जाने पर +1000p तक लाइव ट्रेल होगा!</span>
         </div>
         """
 
         net_col = "#4ade80" if closed_weighted_sum >= 0 else "#f87171"
         def_pts = eng.get("deficit_pts", 0.0)
         l_streak = eng.get("loss_streak", 0)
+        sl_stat_txt = f"${float(act_tr['sl_px']):,.1f} ({float(act_tr['locked_pts']):+.1f}p)" if act_tr else "Waiting for Signal"
 
         left_body = f"""
         <div class='lock-banner {banner_cls}'>
@@ -1263,11 +1396,12 @@ while True:
         <div class='chart-box'>
             <div style='display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;'>
                 <span style='font-size:14px; font-weight:900; color:#38bdf8;'>
-                    📈 SIGNAL-TO-SIGNAL RENKO CHART (Brick: ${box_sz:.0f} | Rev: {rev_b:.1f}x = ${box_sz*rev_b:.0f}p)
+                    📈 STEP-LOCK RENKO CHART (Brick: ${box_sz:.0f} | Hard SL: -350p | 3-Step Trail)
                 </span>
                 <span style='font-size:12px; color:#cbd5e1;'>
                     <b style='color:#38bdf8;'>━ Price (${eng['px']:,.0f})</b> &nbsp;|&nbsp;
-                    <b style='color:{st_trend_col};'>━ Reversal ST (${st_line_px:,.0f})</b>
+                    <b style='color:{st_trend_col};'>━ Reversal ST (${st_line_px:,.0f})</b> &nbsp;|&nbsp;
+                    <b style='color:#facc15;'>-- Active SL / Lock</b>
                 </span>
             </div>
             {svg_chart_html}
@@ -1276,22 +1410,22 @@ while True:
         <div class='sub-grid'>
             <div class='card-box'>
                 <div class='card-title'>
-                    <span>🧱 1. लाइव रैंकों सिग्नल ट्रेस</span>
+                    <span>🧱 1. लाइव रैंकों एवं 3-स्टेप SL ट्रेस</span>
                     <span style='color:{st_trend_col};'>{st_trend_txt}</span>
                 </div>
-                <div class='stat-row'><span>एग्जिट / फ्लिप लेवल (Reversal stLevel):</span><b><span style='color:{st_trend_col};'>${st_line_px:,.1f}</span> (प्राइस से {st_dist_pts:.0f} Pts दूर)</b></div>
-                <div class='stat-row'><span>एग्जिट मोड:</span><b style='color:#4ade80;'>Signal-to-Signal Only (No Early Exit)</b></div>
+                <div class='stat-row'><span>सक्रिय हार्ड / ट्रेलिंग SL:</span><b style='color:#facc15;'>{sl_stat_txt}</b></div>
+                <div class='stat-row'><span>विपरीत सिग्नल लेवल (Reversal stLevel):</span><b><span style='color:{st_trend_col};'>${st_line_px:,.1f}</span> ({st_dist_pts:.0f}p दूर)</b></div>
                 <div class='stat-row'><span>चालू ब्रिक बॉक्स (Bot – Top):</span><b>${rk.get("brick_bot", 0.0):,.1f} — ${rk.get("brick_top", 0.0):,.1f} (Streak #{rk.get("brick_streak", 1)})</b></div>
                 <div class='stat-row' style='border:none;'><span>अगली ब्रिक बनने का लेवल:</span><b style='color:#38bdf8;'>${next_step_px:,.1f} ({pts_to_next_brick:.0f} Pts दूर)</b></div>
             </div>
 
             <div class='card-box'>
                 <div class='card-title'>
-                    <span>🧠 2. AI लॉट ब्रेन (1x – {MAX_LOT_MULTIPLIER}x)</span>
+                    <span>🧠 2. AI लॉट ब्रेन (1x – {MAX_LOT_MULTIPLIER}x Safe Cap)</span>
                     <span style='color:#facc15;'>Active: {eng.get("current_lot_size", 1)} Lot ({eng.get("current_lot_mult", 1)}x / Max {MAX_LOT_MULTIPLIER}x)</span>
                 </div>
                 <div class='stat-row'><span>चालू AI मॉडल:</span><b style='color:#4ade80;'>{eng.get("active_ai_model", "Auto")}</b></div>
-                <div class='stat-row'><span>पेंडिंग लॉस डेफिसिट (Streak #{l_streak}):</span><b style='color:{"#f87171" if def_pts > 0 else "#4ade80"};'>{f"-{def_pts:.1f} Pts (Recovery Brain Active)" if def_pts > 0 else "0.0 Pts (Recovered ✅)"}</b></div>
+                <div class='stat-row'><span>पेंडिंग लॉस डेफिसिट (Streak #{l_streak}):</span><b style='color:{"#f87171" if def_pts > 0 else "#4ade80"};'>{f"-{def_pts:.1f} Pts (Recovery Active)" if def_pts > 0 else "0.0 Pts (Recovered ✅)"}</b></div>
                 <div class='stat-row'><span>24h PnL (1x Raw vs AI Weighted):</span><b>Raw: {closed_raw_sum:+.0f}p | <span style='color:{net_col};'>AI Lot PnL: {closed_weighted_sum:+.0f}p</span></b></div>
                 <div style='font-size:12px; color:#e9d5ff; margin-top:5px; line-height:1.4;'>🧠 <b>AI निर्णय:</b> {eng.get("last_lot_reason", "")}</div>
             </div>
@@ -1302,8 +1436,8 @@ while True:
         <div>
             <div class='top-bar'>
                 <div>
-                    <div style='font-size:19px; font-weight:900; color:#38bdf8;'>⚡ PRO QUANT V27.0 (SIGNAL-TO-SIGNAL RENKO + AI LOT BRAIN UP TO 20X + DELTA DEMO)</div>
-                    <div style='font-size:12.5px; color:#94a3b8; margin-top:2px;'>🧱 Brick: <b style='color:#facc15;'>${box_sz:.0f}</b> | 🔄 Mode: <b style='color:#4ade80;'>Signal-to-Signal Only</b> | 📦 Active Lot: <b style='color:#facc15;'>{eng.get('current_lot_size',1)} Lot ({eng.get('current_lot_mult',1)}x / Max {MAX_LOT_MULTIPLIER}x)</b> | AI Lot PnL: <b style='color:{net_col};'>{closed_weighted_sum:+.1f} Pts ({win_cnt}W/{loss_cnt}L)</b></div>
+                    <div style='font-size:19px; font-weight:900; color:#38bdf8;'>⚡ PRO QUANT V27.1 (HARD -350p SL + 3-STEP TRAIL + AI LOT MAX {MAX_LOT_MULTIPLIER}X)</div>
+                    <div style='font-size:12.5px; color:#94a3b8; margin-top:2px;'>🧱 Brick: <b style='color:#facc15;'>${box_sz:.0f}</b> | 🛡️ Risk: <b>-350p Hard SL & +300p/+500p/+700p Trail</b> | 📦 Active Lot: <b style='color:#facc15;'>{eng.get('current_lot_size',1)} Lot ({eng.get('current_lot_mult',1)}x)</b> | AI Lot PnL: <b style='color:{net_col};'>{closed_weighted_sum:+.1f} Pts ({win_cnt}W/{loss_cnt}L)</b></div>
                 </div>
                 <div style='text-align:right;'>
                     <div style='font-size:21px; font-weight:900; color:#f8fafc;'>BTC: ${eng['px']:,.1f}</div>
@@ -1316,7 +1450,7 @@ while True:
                     {left_body}
                     <div class='history-panel'>
                         <div style='font-size:14px; font-weight:900; color:#4ade80; margin-bottom:8px; border-bottom:1px solid #334155; padding-bottom:6px; display:flex; justify-content:space-between; flex-wrap:wrap;'>
-                            <span>📜 सिग्नल-टू-सिग्नल ट्रेड हिस्ट्री (AI Lot Sizing 1x – {MAX_LOT_MULTIPLIER}x)</span>
+                            <span>📜 हार्ड -350p SL + 3-स्टेप ट्रेलिंग ट्रेड हिस्ट्री (Max {MAX_LOT_MULTIPLIER}x Lot)</span>
                             <span style='color:{net_col};'>1x Raw: {closed_raw_sum:+.0f}p | AI Lot Weighted: {closed_weighted_sum:+.1f} Pts ({win_cnt}W / {loss_cnt}L)</span>
                         </div>
                         {hist_cards}
@@ -1324,10 +1458,10 @@ while True:
                 </div>
 
                 <div class='brick-panel'>
-                    <div style='font-size:14.5px; font-weight:900; color:#c084fc; margin-bottom:10px; border-bottom:1px solid #334155; padding-bottom:6px;'>
-                        🧠 सिग्नल-टू-सिग्नल एवं AI लॉट ब्रेन (Max {MAX_LOT_MULTIPLIER}x)
+                    <div style='font-size:14.5px; font-weight:900; color:#facc15; margin-bottom:10px; border-bottom:1px solid #334155; padding-bottom:6px;'>
+                        🛡️ हार्ड -350p SL एवं 3-स्टेप प्रॉफिट लॉक रोडमैप
                     </div>
-                    {ai_guide_html}
+                    {roadmap_html}
                 </div>
             </div>
         </div>
@@ -1335,6 +1469,6 @@ while True:
 
     else:
         err_msg = f" ({eng['last_err']})" if eng.get("last_err") else ""
-        dashboard_slot.warning(f"⏳ 24x7 V27.0 (Signal-to-Signal + AI Lot Brain Up To 20x) डेटा सिंक कर रहा है... कृपया 2 सेकंड प्रतीक्षा करें।{err_msg}")
+        dashboard_slot.warning(f"⏳ 24x7 V27.1 (Hard -350p SL + 3-Step Trail) डेटा सिंक कर रहा है... कृपया 2 सेकंड प्रतीक्षा करें।{err_msg}")
 
     time.sleep(1.5)
