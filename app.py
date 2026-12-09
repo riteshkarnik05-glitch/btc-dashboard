@@ -15,19 +15,18 @@ import hashlib
 from datetime import datetime, timedelta
 
 st.set_page_config(
-    page_title="Pro Quant V28.0 - AI-Renko Supertrend + KAMA + Multi-TF",
+    page_title="Pro Quant V28.1 - AI-Renko Supertrend + KAMA + Multi-TF",
     layout="wide",
     initial_sidebar_state="collapsed"
 )
 
 def clean_html(raw_html: str) -> str:
-    """Strips leading spaces so Streamlit renders pure HTML/SVG cleanly"""
     return "\n".join(line.lstrip() for line in raw_html.splitlines() if line.strip())
 
 st.markdown(clean_html("""
 <style>
 .stApp { background-color: #090d16; color: #f8fafc; font-family: 'Inter', sans-serif; }
-.block-container { padding-top: 3.4rem !important; padding-bottom: 1.5rem !important; max-width: 98% !important; }
+.block-container { padding-top: 3.2rem !important; padding-bottom: 1.5rem !important; max-width: 98% !important; }
 [data-stale="true"], .element-container, .stMarkdown, [data-testid="stAppViewBlockContainer"] * {
     opacity: 1 !important;
     transition: none !important;
@@ -60,13 +59,13 @@ st.markdown(clean_html("""
 .bt-table { width: 100%; border-collapse: collapse; font-size: 12.8px; }
 .bt-table td { padding: 7px 9px; border-bottom: 1px solid #1f2937; }
 .bt-table tr:last-child td { border-bottom: none; background: #090d16; font-weight: 900; font-size: 13.5px; }
-div.stButton > button { background-color: #1e293b !important; color: #f8fafc !important; border: 1px solid #38bdf8 !important; border-radius: 7px !important; font-weight: 700 !important; width: 100%; margin-top: 2px; }
+div.stButton > button { background-color: #1e293b !important; color: #f8fafc !important; border: 1px solid #38bdf8 !important; border-radius: 7px !important; font-weight: 700 !important; width: 100%; }
 div.stButton > button:hover { background-color: #38bdf8 !important; color: #090d16 !important; }
 </style>
 """), unsafe_allow_html=True)
 
 # ============================================================================
-# HARDCODED DELTA EXCHANGE DEMO CREDENTIALS & TIMEFRAME MAP
+# CONSTANTS & CONFIG
 # ============================================================================
 HARDCODED_DELTA_API_KEY = "7KBIKEhD3yjFWO7tmW6golXOrbnAQW"
 HARDCODED_DELTA_API_SECRET = "SVGs8vtF6CpNqT0ldyLGgPskGoo7w3QJ24v2ytJqB1CWn2xZIS0U7iBcNFDb"
@@ -77,17 +76,9 @@ DELTA_TESTNET_CANDIDATES = [
 ]
 
 TF_OPTIONS = ["1m", "3m", "5m", "15m", "30m", "1h", "4h"]
-TF_MINUTES_MAP = {
-    "1m": 1,
-    "3m": 3,
-    "5m": 5,
-    "15m": 15,
-    "30m": 30,
-    "1h": 60,
-    "4h": 240
-}
-
+TF_MINUTES_MAP = {"1m": 1, "3m": 3, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "4h": 240}
 HYPERLIQUID_URL = "https://api.hyperliquid.xyz/info"
+
 delta_order_lock = threading.Lock()
 
 def get_ist_now():
@@ -99,21 +90,21 @@ def get_ist_time_str():
 def fetch_server_public_ip() -> str:
     for url in ["https://api.ipify.org", "https://checkip.amazonaws.com", "https://ifconfig.me/ip"]:
         try:
-            r = requests.get(url, timeout=3.0)
+            r = requests.get(url, timeout=2.5)
             if r.status_code == 200 and r.text.strip():
                 return r.text.strip()
         except Exception:
             continue
-    return "Unable to detect IP"
+    return "Detecting..."
 
 # ============================================================================
-# DELTA EXCHANGE DEMO POSITION-VERIFIED EXECUTION ENGINE
+# DELTA EXCHANGE DEMO POSITION-VERIFIED EXECUTION
 # ============================================================================
 def get_delta_btc_product_id(base_url: str, cached_id=None) -> int:
     if cached_id:
         return int(cached_id)
     try:
-        r = requests.get(f"{base_url}/v2/products", timeout=4.0)
+        r = requests.get(base_url + "/v2/products", timeout=4.0)
         if r.status_code == 200:
             products = r.json().get("result", [])
             for sym in ["BTCUSD", "BTCUSDT"]:
@@ -140,15 +131,15 @@ def _delta_signed_headers(api_key: str, api_secret: str, method: str, path: str,
         "signature": sig,
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "pro-quant-v28-0-kama-bot"
+        "User-Agent": "pro-quant-v28-1-kama-bot"
     }
 
 def _get_live_delta_btc_position_size(base_url: str, prod_id: int, api_key: str, api_secret: str):
     path = "/v2/positions"
-    query_string = f"?product_id={int(prod_id)}"
+    query_string = "?product_id=" + str(int(prod_id))
     try:
         headers = _delta_signed_headers(api_key, api_secret, "GET", path, query_string, "")
-        r = requests.get(f"{base_url}{path}{query_string}", headers=headers, timeout=5.0)
+        r = requests.get(base_url + path + query_string, headers=headers, timeout=5.0)
         if r.status_code == 200 and r.json().get("success"):
             res_data = r.json().get("result")
             if isinstance(res_data, dict):
@@ -175,7 +166,7 @@ def _submit_delta_market_order_sync(base_url: str, prod_id: int, api_key: str, a
         body_dict["reduce_only"] = True
     payload_str = json.dumps(body_dict, separators=(",", ":"))
     headers = _delta_signed_headers(api_key, api_secret, "POST", path, "", payload_str)
-    return requests.post(f"{base_url}{path}", data=payload_str, headers=headers, timeout=6.0)
+    return requests.post(base_url + path, data=payload_str, headers=headers, timeout=6.0)
 
 def auto_verify_delta_demo_wallet(eng: dict):
     api_key = eng.get("delta_api_key", HARDCODED_DELTA_API_KEY).strip()
@@ -186,7 +177,7 @@ def auto_verify_delta_demo_wallet(eng: dict):
     for env_label, base_url in DELTA_TESTNET_CANDIDATES:
         try:
             headers = _delta_signed_headers(api_key, api_secret, "GET", path, "", "")
-            r = requests.get(f"{base_url}{path}", headers=headers, timeout=5.0)
+            r = requests.get(base_url + path, headers=headers, timeout=5.0)
             if r.status_code == 200 and r.json().get("success"):
                 prod_id = get_delta_btc_product_id(base_url, eng.get("delta_product_id"))
                 eng["delta_base_url"] = base_url
@@ -197,13 +188,13 @@ def auto_verify_delta_demo_wallet(eng: dict):
                     if b.get("asset_symbol") in ["USDT", "USD", "BTC"]:
                         usdt_bal = max(usdt_bal, float(b.get("available_balance", 0.0)))
                 live_pos = _get_live_delta_btc_position_size(base_url, prod_id, api_key, api_secret)
-                pos_txt = f" | Pos: {live_pos:+d}" if live_pos is not None else ""
-                eng["delta_last_status"] = f"🟢 {env_label} OK (Bal: ${usdt_bal:,.1f}{pos_txt})"
+                pos_txt = (" | Pos: " + format(live_pos, "+d")) if live_pos is not None else ""
+                eng["delta_last_status"] = "🟢 " + env_label + " OK (Bal: $" + format(usdt_bal, ",.1f") + pos_txt + ")"
                 return
             else:
-                last_err = f"🔴 {env_label} ({r.status_code}): {r.text[:60]}"
+                last_err = "🔴 " + env_label + " (" + str(r.status_code) + "): " + r.text[:55]
         except Exception as e:
-            last_err = f"🔴 {env_label} Err: {str(e)[:50]}"
+            last_err = "🔴 " + env_label + " Err: " + str(e)[:45]
     eng["delta_last_status"] = last_err
 
 def execute_delta_entry_and_exit(eng: dict, action_kind: str, direction: str, target_lot: int, close_prev_lot: int = 0, note: str = ""):
@@ -220,10 +211,11 @@ def execute_delta_entry_and_exit(eng: dict, action_kind: str, direction: str, ta
             prod_id = get_delta_btc_product_id(active_url, eng.get("delta_product_id"))
 
             for u in urls_to_try:
-                chk = _get_live_delta_btc_position_size(u, prod_id if u == primary_url else get_delta_btc_product_id(u), api_key, api_secret)
+                pid_try = prod_id if u == primary_url else get_delta_btc_product_id(u)
+                chk = _get_live_delta_btc_position_size(u, pid_try, api_key, api_secret)
                 if chk is not None:
                     active_url = u
-                    prod_id = get_delta_btc_product_id(u, eng.get("delta_product_id") if u == primary_url else None)
+                    prod_id = pid_try
                     eng["delta_base_url"] = active_url
                     eng["delta_product_id"] = prod_id
                     break
@@ -246,21 +238,21 @@ def execute_delta_entry_and_exit(eng: dict, action_kind: str, direction: str, ta
 
             if action_kind == "CLOSE_ONLY":
                 final_pos = _get_live_delta_btc_position_size(active_url, prod_id, api_key, api_secret)
-                pos_lbl = f"Pos:{final_pos:+d}" if final_pos is not None else "Closed"
-                eng["delta_last_status"] = f"🟢 Delta EXIT OK ({pos_lbl}) @ {ist_now} [{note}]"
+                pos_lbl = ("Pos:" + format(final_pos, "+d")) if final_pos is not None else "Closed"
+                eng["delta_last_status"] = "🟢 Delta EXIT OK (" + pos_lbl + ") @ " + ist_now + " [" + note + "]"
                 return
 
             open_side = "buy" if direction == "BUY" else "sell"
             req_size = int(max(1, target_lot))
             res_o = _submit_delta_market_order_sync(active_url, prod_id, api_key, api_secret, open_side, req_size, reduce_only=False)
             if res_o.status_code == 200 and res_o.json().get("success"):
-                ord_id = res_o.json().get("result", {}).get("id", "OK")
+                ord_id = str(res_o.json().get("result", {}).get("id", "OK"))
                 time.sleep(0.4)
                 actual_pos = _get_live_delta_btc_position_size(active_url, prod_id, api_key, api_secret)
-                pos_str = f"Pos:{actual_pos:+d}" if actual_pos is not None else f"Req:{req_size}"
-                eng["delta_last_status"] = f"🟢 {open_side.upper()} {req_size}L ({pos_str}) [#{ord_id}] @ {ist_now}"
+                pos_str = ("Pos:" + format(actual_pos, "+d")) if actual_pos is not None else ("Req:" + str(req_size))
+                eng["delta_last_status"] = "🟢 " + open_side.upper() + " " + str(req_size) + "L (" + pos_str + ") [#" + ord_id + "] @ " + ist_now
             else:
-                eng["delta_last_status"] = f"🔴 Delta ({res_o.status_code}): {res_o.text[:65]}"
+                eng["delta_last_status"] = "🔴 Delta (" + str(res_o.status_code) + "): " + res_o.text[:60]
 
     threading.Thread(target=_run_serialized, daemon=True).start()
 
@@ -306,7 +298,7 @@ def fetch_available_api_models(api_key):
     if not api_key:
         return default_models
     try:
-        r = requests.get(f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}", timeout=4.0)
+        r = requests.get("https://generativelanguage.googleapis.com/v1beta/models?key=" + api_key, timeout=4.0)
         if r.status_code == 200:
             discovered = []
             skip_kw = ["embedding", "aqa", "imagen", "veo", "tts", "audio", "vision", "robotics", "computer-use", "learnlm"]
@@ -342,7 +334,7 @@ def parse_ai_json_safely(raw_text: str):
     return None
 
 # ============================================================================
-# AI LOT SIZING ENGINE (CONFIGURABLE MAX LOT CAP: 1x FIXED OR 1x-5x RECOVERY)
+# AI LOT SIZING ENGINE
 # ============================================================================
 def quant_lot_sizer(new_dir: str, loss_streak: int, deficit_pts: float, er_val: float, box_size: float, max_mult: int) -> tuple:
     if max_mult <= 1 or deficit_pts <= 0.0:
@@ -351,7 +343,12 @@ def quant_lot_sizer(new_dir: str, loss_streak: int, deficit_pts: float, er_val: 
     needed = math.ceil(deficit_pts / est_win)
     er_boost = 1.15 if er_val >= 0.30 else (0.85 if er_val < 0.15 else 1.0)
     final_m = max(1, min(max_mult, int(round(max(2, needed) * er_boost))))
-    return final_m, f"⚡ AI रिकवरी लॉट ({final_m}x / Max {max_mult}x): पेंडिंग लॉस (-{deficit_pts:.0f}p, Streak #{loss_streak}) और KAMA ER ({er_val:.2f}) के अनुसार क्वांटिटी सेट की गई।"
+    msg = (
+        "⚡ AI रिकवरी लॉट (" + str(final_m) + "x / Max " + str(max_mult) + "x): "
+        "पेंडिंग लॉस (-" + format(deficit_pts, ".0f") + "p, Streak #" + str(loss_streak) + ") "
+        "और KAMA ER (" + format(er_val, ".2f") + ") के अनुसार क्वांटिटी सेट की गई।"
+    )
+    return final_m, msg
 
 def decide_lot_multiplier_with_ai(eng: dict, new_dir: str, loss_streak: int, deficit_pts: float) -> tuple:
     cfg = eng["cfg"]
@@ -367,27 +364,29 @@ def decide_lot_multiplier_with_ai(eng: dict, new_dir: str, loss_streak: int, def
     if not api_key:
         return quant_lot_sizer(new_dir, loss_streak, deficit_pts, er_val, box_size, max_mult)
 
-    prompt = f"""
-You are the Risk & Lot-Sizing Brain for an automated BTCUSDT AI-Renko Supertrend + KAMA trading bot.
-A confirmed `{new_dir}` signal has triggered on timeframe `{cfg['timeframe']}`.
-Decide `lot_multiplier` between `1` and `{max_mult}` (inclusive) to recover past losses cleanly:
-- Pending Unrecovered Deficit: -{deficit_pts:.1f} pts (Loss Streak: {loss_streak})
-- Current Renko Brick Size: {box_size:.1f} pts | KAMA ER: {er_val:.2f} | Brick Streak: #{rk.get('brick_streak', 1)}
-Return ONLY JSON:
-{{"lot_multiplier": int, "sizing_reason": "Short 1-line Hindi explanation"}}
-"""
+    tf_now = cfg.get("timeframe", "5m")
+    stk_now = rk.get("brick_streak", 1)
+    prompt = (
+        "You are the Risk & Lot-Sizing Brain for an automated BTCUSDT AI-Renko Supertrend + KAMA trading bot.\n"
+        "A confirmed " + new_dir + " signal has triggered on timeframe " + tf_now + ".\n"
+        "Decide lot_multiplier between 1 and " + str(max_mult) + " (inclusive) to recover past losses cleanly:\n"
+        "- Pending Unrecovered Deficit: -" + format(deficit_pts, ".1f") + " pts (Loss Streak: " + str(loss_streak) + ")\n"
+        "- Current Renko Brick Size: " + format(box_size, ".1f") + " pts | KAMA ER: " + format(er_val, ".2f") + " | Brick Streak: #" + str(stk_now) + "\n"
+        'Return ONLY JSON: {"lot_multiplier": int, "sizing_reason": "Short 1-line Hindi explanation"}'
+    )
     payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.15, "maxOutputTokens": 180}}
     for mod in build_auto_model_queue(eng):
         try:
-            r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{mod}:generateContent?key={api_key}", json=payload, timeout=5.0)
+            url = "https://generativelanguage.googleapis.com/v1beta/models/" + mod + ":generateContent?key=" + api_key
+            r = requests.post(url, json=payload, timeout=5.0)
             if r.status_code == 200:
                 parsed = parse_ai_json_safely(r.json()["candidates"][0]["content"]["parts"][0]["text"].strip())
                 if parsed and "lot_multiplier" in parsed:
-                    eng["active_ai_model"] = f"🟢 {mod}"
+                    eng["active_ai_model"] = "🟢 " + mod
                     m = max(1, min(max_mult, int(parsed["lot_multiplier"])))
                     rsn = str(parsed.get("sizing_reason", "")).strip()
                     if rsn:
-                        return m, f"🤖 AI Lot Brain ({m}x | {mod}): {rsn}"
+                        return m, "🤖 AI Lot Brain (" + str(m) + "x | " + mod + "): " + rsn
         except Exception:
             continue
     return quant_lot_sizer(new_dir, loss_streak, deficit_pts, er_val, box_size, max_mult)
@@ -397,7 +396,7 @@ Return ONLY JSON:
 # ============================================================================
 def fetch_live_btc_price():
     try:
-        r = requests.post(HYPERLIQUID_URL, json={"type": "allMids"}, timeout=2.0)
+        r = requests.post(HYPERLIQUID_URL, json={"type": "allMids"}, timeout=2.5)
         if r.status_code == 200:
             mids = r.json()
             if isinstance(mids, dict) and "BTC" in mids:
@@ -405,7 +404,7 @@ def fetch_live_btc_price():
     except Exception:
         pass
     try:
-        r2 = requests.post(HYPERLIQUID_URL, json={"type": "l2Book", "coin": "BTC"}, timeout=2.0)
+        r2 = requests.post(HYPERLIQUID_URL, json={"type": "l2Book", "coin": "BTC"}, timeout=2.5)
         if r2.status_code == 200:
             levels = r2.json().get("levels", [])
             if len(levels) >= 2 and levels[0] and levels[1]:
@@ -438,7 +437,6 @@ def compute_wilder_atr(highs: list, lows: list, closes: list, period: int) -> li
     return atr
 
 def compute_gaussian_filter(closes: list, length: int) -> list:
-    """Exact Pine Script 2-pole Gaussian filter: f_gaussianFilter(src, len)"""
     n = len(closes)
     if n == 0:
         return []
@@ -457,23 +455,12 @@ def compute_gaussian_filter(closes: list, length: int) -> list:
     return g
 
 def fetch_renko_kama_engine(cfg: dict):
-    """
-    Faithful Python translation of Pine Script 'AI-Renko Supertrend + KAMA':
-    - Supports selectable timeframes (1m, 3m, 5m, 15m, 30m, 1h, 4h)
-    - Daily ATR(5)[1] / rangeDivisor Auto Box Size (non-repainting) or Manual Box
-    - 2-pole Gaussian smoothing (70% close + 30% smoothClose)
-    - Renko Brick Engine + Renko Supertrend (stFactor)
-    - KAMA + Efficiency Ratio (ER) filter
-    - Pending Flip Tracking + Brick Step Mode (Max Streak Filter)
-    - Mode B (TP1/TP2/SL + Trail Beyond TP2 + Anti-Wick SL) & Mode A (Flip-to-Flip)
-    """
     try:
         tf = cfg["timeframe"]
         tf_min = TF_MINUTES_MAP.get(tf, 5)
         now_ms = int(time.time() * 1000)
 
-        # Fetch ~1500 bars for selected timeframe (capped nicely for speed & depth)
-        bars_to_fetch = 1500 if tf_min <= 15 else (1000 if tf_min <= 60 else 600)
+        bars_to_fetch = 1400 if tf_min <= 15 else (900 if tf_min <= 60 else 500)
         start_ms = now_ms - (bars_to_fetch * tf_min * 60 * 1000)
 
         r_tf = requests.post(
@@ -481,11 +468,14 @@ def fetch_renko_kama_engine(cfg: dict):
             json={"type": "candleSnapshot", "req": {"coin": "BTC", "interval": tf, "startTime": start_ms, "endTime": now_ms}},
             timeout=6.0
         )
-        if r_tf.status_code != 200 or len(r_tf.json()) < 40:
-            return None
+        if r_tf.status_code != 200:
+            return {"error": "Hyperliquid HTTP " + str(r_tf.status_code)}
 
-        # Non-repainting: use only confirmed closed candles ([:-1])
-        closed_bars = r_tf.json()[:-1]
+        raw_bars = r_tf.json()
+        if not isinstance(raw_bars, list) or len(raw_bars) < 35:
+            return {"error": "पर्याप्त कैंडल्स नहीं मिलीं (" + tf + ")"}
+
+        closed_bars = raw_bars[:-1]
         opens = [float(b["o"]) for b in closed_bars]
         highs = [float(b["h"]) for b in closed_bars]
         lows = [float(b["l"]) for b in closed_bars]
@@ -493,8 +483,7 @@ def fetch_renko_kama_engine(cfg: dict):
         bar_times = [int(b["t"]) for b in closed_bars]
         n = len(closes)
 
-        # Fetch Daily candles for macro ATR(atrPeriod)[1] (non-repainting previous day ATR)
-        daily_atr_map = []  # list of (day_close_ts_ms, atr_val)
+        daily_atr_map = []
         atr_period = max(1, int(cfg["atr_period"]))
         try:
             d_days = max(35, int((now_ms - start_ms) / 86400000) + atr_period + 15)
@@ -504,17 +493,17 @@ def fetch_renko_kama_engine(cfg: dict):
                 json={"type": "candleSnapshot", "req": {"coin": "BTC", "interval": "1d", "startTime": d_start, "endTime": now_ms}},
                 timeout=5.0
             )
-            if r_d.status_code == 200 and len(r_d.json()) >= atr_period + 2:
+            if r_d.status_code == 200:
                 d_bars = r_d.json()
-                d_h = [float(b["h"]) for b in d_bars]
-                d_l = [float(b["l"]) for b in d_bars]
-                d_c = [float(b["c"]) for b in d_bars]
-                d_atr = compute_wilder_atr(d_h, d_l, d_c, atr_period)
-                # Map each completed daily bar's end time (t + 86400s) -> its ATR value
-                for idx_d in range(len(d_bars) - 1):
-                    end_ts_d = int(d_bars[idx_d]["t"]) + 86400 * 1000
-                    if d_atr[idx_d] is not None:
-                        daily_atr_map.append((end_ts_d, d_atr[idx_d]))
+                if isinstance(d_bars, list) and len(d_bars) >= atr_period + 2:
+                    d_h = [float(b["h"]) for b in d_bars]
+                    d_l = [float(b["l"]) for b in d_bars]
+                    d_c = [float(b["c"]) for b in d_bars]
+                    d_atr = compute_wilder_atr(d_h, d_l, d_c, atr_period)
+                    for idx_d in range(len(d_bars) - 1):
+                        end_ts_d = int(d_bars[idx_d]["t"]) + 86400 * 1000
+                        if d_atr[idx_d] is not None:
+                            daily_atr_map.append((end_ts_d, d_atr[idx_d]))
         except Exception:
             pass
 
@@ -548,7 +537,6 @@ def fetch_renko_kama_engine(cfg: dict):
         base_lot_int = max(1, int(cfg.get("base_lot", 1)))
         max_lot_mult = max(1, int(cfg.get("max_lot_mult", 3)))
 
-        # State variables matching Pine Script
         brick_top = closes[0]
         brick_bot = closes[0] - manual_box
         brick_dir = 1
@@ -560,10 +548,9 @@ def fetch_renko_kama_engine(cfg: dict):
 
         ksrc_hist = []
         kama = None
-        fast_sc = 2.0 / (2.0 + 1.0)
-        slow_sc = 2.0 / (30.0 + 1.0)
+        fast_sc = 2.0 / 3.0
+        slow_sc = 2.0 / 31.0
 
-        # Backtest state
         trade_dir = 0
         entry_bar = 0
         entry_price = 0.0
@@ -628,7 +615,6 @@ def fetch_renko_kama_engine(cfg: dict):
             o_bar, h_bar, l_bar, c_bar = opens[i], highs[i], lows[i], closes[i]
             t_ms = bar_times[i]
 
-            # Advance non-repainting daily ATR pointer
             while d_ptr < len(daily_atr_map) and daily_atr_map[d_ptr][0] <= t_ms:
                 cur_macro_atr = daily_atr_map[d_ptr][1]
                 d_ptr += 1
@@ -639,7 +625,6 @@ def fetch_renko_kama_engine(cfg: dict):
 
             eval_price = (c_bar * 0.70 + smooth_arr[i] * 0.30) if use_gauss else c_bar
 
-            brick_turned = False
             brick_step_up = False
             brick_step_dn = False
 
@@ -655,7 +640,6 @@ def fetch_renko_kama_engine(cfg: dict):
                     brick_bot = brick_top - box_size
                     brick_step_up = True
                     if brick_dir == -1:
-                        brick_turned = True
                         brick_streak = steps
                     else:
                         brick_streak += steps
@@ -666,7 +650,6 @@ def fetch_renko_kama_engine(cfg: dict):
                     brick_top = brick_bot + box_size
                     brick_step_dn = True
                     if brick_dir == 1:
-                        brick_turned = True
                         brick_streak = steps
                     else:
                         brick_streak += steps
@@ -674,7 +657,6 @@ def fetch_renko_kama_engine(cfg: dict):
 
             r_close = brick_top if brick_dir == 1 else brick_bot
 
-            # Step 2: Renko Supertrend
             band_dist = box_size * st_factor
             raw_sup = r_close - band_dist
             raw_res = r_close + band_dist
@@ -713,7 +695,6 @@ def fetch_renko_kama_engine(cfg: dict):
             if st_flip_buy or st_flip_sell:
                 brick_streak = 1
 
-            # Step 3: KAMA & ER
             k_src = r_close if kama_src_type == "Renko Brick (rClose)" else c_bar
             ksrc_hist.append(k_src)
 
@@ -737,7 +718,6 @@ def fetch_renko_kama_engine(cfg: dict):
             kama_bull = (c_bar > kama) and (kama > prev_kama) and er_ok
             kama_bear = (c_bar < kama) and (kama < prev_kama) and er_ok
 
-            # Step 4: Pending Flip Tracking & Triggers
             if st_flip_buy:
                 if pending_flip_sell:
                     blocked_signals += 1
@@ -770,7 +750,6 @@ def fetch_renko_kama_engine(cfg: dict):
             algo_buy_trig = False
             algo_sell_trig = False
 
-            # --- MODE A: SIGNAL-TO-SIGNAL (FLIP-TO-FLIP) ---
             if not use_tpsl:
                 if trade_dir != 0 and trade_records and "ACTIVE" in trade_records[-1]["status"]:
                     cur_tr = trade_records[-1]
@@ -805,8 +784,8 @@ def fetch_renko_kama_engine(cfg: dict):
                             prev_tr["live_pts"] = round(pnl_pts, 1)
                             prev_tr["weighted_pts"] = round(pnl_pts * prev_tr["lot_mult"], 1)
                             prev_tr["close_time"] = b_ist_full
-                            prev_tr["status"] = f"FLIPPED TO {sig_dir} @ ${c_bar:,.1f} ({b_ist_short})"
-                            prev_tr["exit_reason"] = f"विपरीत {sig_dir} सिग्नल पर ${c_bar:,.1f} पर बंद हुआ ({pnl_pts:+.1f}p | {prev_tr['lot_mult']}x: {pnl_pts*prev_tr['lot_mult']:+.1f}p)"
+                            prev_tr["status"] = "FLIPPED TO " + sig_dir + " @ $" + format(c_bar, ",.1f") + " (" + b_ist_short + ")"
+                            prev_tr["exit_reason"] = "विपरीत " + sig_dir + " सिग्नल पर $" + format(c_bar, ",.1f") + " पर बंद (" + format(pnl_pts, "+.1f") + "p)"
                             _update_deficit(pnl_pts, prev_tr["lot_mult"])
 
                         l_mult, l_rsn = quant_lot_sizer(sig_dir, sim_loss_streak, sim_deficit_pts, er, box_size, max_lot_mult)
@@ -835,11 +814,9 @@ def fetch_renko_kama_engine(cfg: dict):
                             "lot_reason": l_rsn,
                             "live_pts": 0.0, "weighted_pts": 0.0, "peak_pts": 0.0,
                             "status": "ACTIVE (FLIP-TO-FLIP)",
-                            "entry_reason": f"🔥 ST Flip + KAMA {sig_dir} (Box: ${box_size:.0f} | ER: {er:.2f} | ST: ${st_line:,.1f})",
-                            "exit_reason": f"चालू है — विपरीत सिग्नल आने पर बंद होगा (ST: ${st_line:,.1f})"
+                            "entry_reason": "🔥 ST Flip + KAMA " + sig_dir + " (Box: $" + format(box_size, ".0f") + " | ER: " + format(er, ".2f") + ")",
+                            "exit_reason": "चालू है — विपरीत सिग्नल आने पर बंद होगा (ST: $" + format(st_line, ",.1f") + ")"
                         })
-
-            # --- MODE B: TP1 / TP2 / SL + TRAILING (EXACT PINE SCRIPT) ---
             else:
                 if trade_dir != 0 and i > entry_bar and trade_records and "ACTIVE" in trade_records[-1]["status"]:
                     cur_tr = trade_records[-1]
@@ -858,7 +835,7 @@ def fetch_renko_kama_engine(cfg: dict):
                         total_brok += brok_pts
                         stop_price = (entry_price - box_size * 0.25) if trade_dir == 1 else (entry_price + box_size * 0.25)
                         cur_tr["sl"] = round(stop_price, 1)
-                        cur_tr["exit_reason"] = f"✅ TP1 (+{locked_tp1_pts:.1f}p) हिट! SL सुरक्षित होकर ${stop_price:,.1f} पर आया — TP2 रनर चालू..."
+                        cur_tr["exit_reason"] = "✅ TP1 (+" + format(locked_tp1_pts, ".1f") + "p) हिट! SL सुरक्षित होकर $" + format(stop_price, ",.1f") + " पर आया — TP2 रनर चालू..."
 
                     hit_tp2_now = tp1_reached and (not tp2_reached) and ((h_bar >= tp2_price) if trade_dir == 1 else (l_bar <= tp2_price))
                     if hit_tp2_now:
@@ -872,15 +849,15 @@ def fetch_renko_kama_engine(cfg: dict):
                             cur_tr["live_pts"] = round(locked_tp2_pts, 1)
                             cur_tr["weighted_pts"] = round(eff_pts * cur_tr["lot_mult"], 1)
                             cur_tr["close_time"] = b_ist_full
-                            cur_tr["status"] = f"🎯 TP2 HIT @ ${tp2_price:,.1f} ({b_ist_short})"
-                            cur_tr["exit_reason"] = f"🎯 TP2 टारगेट (+{locked_tp2_pts:.1f}p) पूरा! (Net Credit: +{eff_pts:.1f}p)"
+                            cur_tr["status"] = "🎯 TP2 HIT @ $" + format(tp2_price, ",.1f") + " (" + b_ist_short + ")"
+                            cur_tr["exit_reason"] = "🎯 TP2 टारगेट (+" + format(locked_tp2_pts, ".1f") + "p) पूरा!"
                             _update_deficit(eff_pts, cur_tr["lot_mult"])
                             trade_dir = 0
                         else:
                             lock_floor = (tp2_price - box_size * 0.35) if trade_dir == 1 else (tp2_price + box_size * 0.35)
                             stop_price = max(stop_price, lock_floor) if trade_dir == 1 else min(stop_price, lock_floor)
                             cur_tr["sl"] = round(stop_price, 1)
-                            cur_tr["exit_reason"] = f"🚀 TP2 (+{locked_tp2_pts:.1f}p) पार! प्रॉफिट ट्रेलिंग चालू (SL: ${stop_price:,.1f})"
+                            cur_tr["exit_reason"] = "🚀 TP2 (+" + format(locked_tp2_pts, ".1f") + "p) पार! प्रॉफिट ट्रेलिंग चालू (SL: $" + format(stop_price, ",.1f") + ")"
 
                     if trade_dir != 0 and tp2_reached and use_trail_tp2:
                         gap_dist = box_size * trail_lock_bricks
@@ -901,8 +878,8 @@ def fetch_renko_kama_engine(cfg: dict):
                             cur_tr["live_pts"] = round(total_run_pts, 1)
                             cur_tr["weighted_pts"] = round(eff_pts * cur_tr["lot_mult"], 1)
                             cur_tr["close_time"] = b_ist_full
-                            cur_tr["status"] = f"🚀 TRAIL EXIT @ ${exit_px:,.1f} ({b_ist_short})"
-                            cur_tr["exit_reason"] = f"🚀 TP2 ट्रेलिंग प्रॉफिट बुक: +{total_run_pts:.1f}p (Peak: +{cur_tr['peak_pts']:.1f}p)"
+                            cur_tr["status"] = "🚀 TRAIL EXIT @ $" + format(exit_px, ",.1f") + " (" + b_ist_short + ")"
+                            cur_tr["exit_reason"] = "🚀 TP2 ट्रेलिंग प्रॉफिट बुक: +" + format(total_run_pts, ".1f") + "p"
                             _update_deficit(eff_pts, cur_tr["lot_mult"])
                             trade_dir = 0
 
@@ -923,19 +900,18 @@ def fetch_renko_kama_engine(cfg: dict):
                                 cur_tr["live_pts"] = round(-actual_loss, 1)
                                 cur_tr["weighted_pts"] = round(-actual_loss * cur_tr["lot_mult"], 1)
                                 cur_tr["close_time"] = b_ist_full
-                                cur_tr["status"] = f"❌ SL HIT @ ${c_bar:,.1f} ({b_ist_short})"
-                                cur_tr["exit_reason"] = f"❌ Anti-Wick/Renko SL हिट: -{actual_loss:.1f}p ({cur_tr['lot_mult']}x: {-actual_loss*cur_tr['lot_mult']:.1f}p)"
+                                cur_tr["status"] = "❌ SL HIT @ $" + format(c_bar, ",.1f") + " (" + b_ist_short + ")"
+                                cur_tr["exit_reason"] = "❌ Anti-Wick/Renko SL हिट: -" + format(actual_loss, ".1f") + "p"
                                 _update_deficit(-actual_loss, cur_tr["lot_mult"])
                             else:
                                 cur_tr["live_pts"] = round(locked_tp1_pts, 1)
                                 cur_tr["weighted_pts"] = round(locked_tp1_pts * cur_tr["lot_mult"], 1)
                                 cur_tr["close_time"] = b_ist_full
-                                cur_tr["status"] = f"✅ TP1 BOOKED / BE EXIT ({b_ist_short})"
-                                cur_tr["exit_reason"] = f"✅ TP1 (+{locked_tp1_pts:.1f}p) पहले ही बुक हो चुका था — शेष हिस्सा सुरक्षित बंद।"
+                                cur_tr["status"] = "✅ TP1 BOOKED / BE EXIT (" + b_ist_short + ")"
+                                cur_tr["exit_reason"] = "✅ TP1 (+" + format(locked_tp1_pts, ".1f") + "p) पहले ही बुक — शेष सुरक्षित बंद।"
                                 _update_deficit(locked_tp1_pts, cur_tr["lot_mult"])
                             trade_dir = 0
 
-                # Open New Trade in Mode B
                 can_open = (trade_dir == 0) or (tp1_reached and (trig_flip_buy or trig_flip_sell))
                 if can_open and (trig_flip_buy or trig_step_buy or trig_flip_sell or trig_step_sell):
                     if trade_dir != 0 and trade_records and "ACTIVE" in trade_records[-1]["status"]:
@@ -943,14 +919,14 @@ def fetch_renko_kama_engine(cfg: dict):
                         prev_tr["live_pts"] = round(locked_tp1_pts, 1)
                         prev_tr["weighted_pts"] = round(locked_tp1_pts * prev_tr["lot_mult"], 1)
                         prev_tr["close_time"] = b_ist_full
-                        prev_tr["status"] = f"✅ TP1 BOOKED + FLIP ({b_ist_short})"
+                        prev_tr["status"] = "✅ TP1 BOOKED + FLIP (" + b_ist_short + ")"
                         _update_deficit(locked_tp1_pts, prev_tr["lot_mult"])
 
                     is_long = trig_flip_buy or trig_step_buy
                     algo_buy_trig = is_long
                     algo_sell_trig = not is_long
                     sig_dir = "BUY" if is_long else "SELL"
-                    s_kind = "ST FLIP + KAMA" if (trig_flip_buy or trig_flip_sell) else f"BRICK STEP #{brick_streak} + KAMA"
+                    s_kind = "ST FLIP + KAMA" if (trig_flip_buy or trig_flip_sell) else ("BRICK STEP #" + str(brick_streak) + " + KAMA")
 
                     if is_long:
                         pending_flip_buy = False
@@ -1003,8 +979,8 @@ def fetch_renko_kama_engine(cfg: dict):
                         "lot_reason": l_rsn,
                         "live_pts": 0.0, "weighted_pts": 0.0, "peak_pts": 0.0,
                         "status": "ACTIVE (TP/SL + TRAIL)",
-                        "entry_reason": f"🔥 {s_kind} {sig_dir} (Box: ${box_size:.0f} | ER: {er:.2f})",
-                        "exit_reason": f"चालू है — TP1: ${tp1_price:,.1f} | TP2: ${tp2_price:,.1f} | SL: ${stop_price:,.1f}"
+                        "entry_reason": "🔥 " + s_kind + " " + sig_dir + " (Box: $" + format(box_size, ".0f") + " | ER: " + format(er, ".2f") + ")",
+                        "exit_reason": "चालू है — TP1: $" + format(tp1_price, ",.1f") + " | TP2: $" + format(tp2_price, ",.1f") + " | SL: $" + format(stop_price, ",.1f")
                     })
 
             if i >= n - 220 or algo_buy_trig or algo_sell_trig:
@@ -1078,7 +1054,7 @@ def fetch_renko_kama_engine(cfg: dict):
         return {"error": str(e)}
 
 # ============================================================================
-# PURE SVG LIVE CHART (RENKO BRICK STEP + SUPERTREND + KAMA + TP1/TP2/SL)
+# PURE SVG LIVE CHART
 # ============================================================================
 def build_renko_kama_svg_chart(rk: dict, live_px: float, active_tr: dict, use_tpsl: bool) -> str:
     pts = rk.get("chart_points", [])
@@ -1112,23 +1088,24 @@ def build_renko_kama_svg_chart(rk: dict, live_px: float, active_tr: dict, use_tp
         return pad_t + plot_h - ((val - min_y) / span_y) * plot_h
 
     n = len(pts)
-    grid_svg = ""
+    grid_parts = []
     for i in range(5):
         gy = pad_t + (i / 4.0) * plot_h
         gval = max_y - (i / 4.0) * span_y
-        grid_svg += f"<line x1='{pad_l}' y1='{gy:.1f}' x2='{w - pad_r}' y2='{gy:.1f}' stroke='#1e293b' stroke-dasharray='3,3' stroke-width='1'/>"
-        grid_svg += f"<text x='{w - pad_r + 6}' y='{gy + 4:.1f}' fill='#94a3b8' font-size='10.5' font-family='monospace'>${gval:,.0f}</text>"
+        grid_parts.append(f"<line x1='{pad_l}' y1='{gy:.1f}' x2='{w - pad_r}' y2='{gy:.1f}' stroke='#1e293b' stroke-dasharray='3,3' stroke-width='1'/>")
+        grid_parts.append(f"<text x='{w - pad_r + 6}' y='{gy + 4:.1f}' fill='#94a3b8' font-size='10.5' font-family='monospace'>${gval:,.0f}</text>")
 
     for idx_pos in [0, n // 3, (2 * n) // 3, n - 1]:
         if 0 <= idx_pos < n:
             tx = to_x(idx_pos, n)
-            grid_svg += f"<text x='{tx:.1f}' y='{h - 6}' fill='#64748b' font-size='10' text-anchor='middle'>{pts[idx_pos]['time']}</text>"
+            t_lbl = pts[idx_pos]["time"]
+            grid_parts.append(f"<text x='{tx:.1f}' y='{h - 6}' fill='#64748b' font-size='10' text-anchor='middle'>{t_lbl}</text>")
 
     price_coords = []
-    kama_segments = ""
-    brick_segments = ""
-    st_segments = ""
-    markers_svg = ""
+    kama_parts = []
+    brick_parts = []
+    st_parts = []
+    marker_parts = []
 
     for i, p in enumerate(pts):
         x1 = to_x(i, n)
@@ -1144,92 +1121,93 @@ def build_renko_kama_svg_chart(rk: dict, live_px: float, active_tr: dict, use_tp
             yk0 = to_y(pts[i - 1]["kama"])
             yr0 = to_y(pts[i - 1]["rclose"])
 
-            # Supertrend line
             st_col = "#00c891" if p["trend"] == 1 else "#f03769"
             if p["trend"] == pts[i - 1]["trend"]:
-                st_segments += f"<path d='M {x0:.1f} {yst0:.1f} L {x1:.1f} {yst0:.1f} L {x1:.1f} {yst:.1f}' stroke='{st_col}' stroke-width='2.6' fill='none'/>"
-            else:
-                st_segments += f"<line x1='{x1:.1f}' y1='{yst:.1f}' x2='{x1:.1f}' y2='{yst:.1f}' stroke='{st_col}' stroke-width='2.6'/>"
+                st_parts.append(f"<path d='M {x0:.1f} {yst0:.1f} L {x1:.1f} {yst0:.1f} L {x1:.1f} {yst:.1f}' stroke='{st_col}' stroke-width='2.6' fill='none'/>")
 
-            # Renko Brick Step-Line
             br_col = "#00c891" if p["bdir"] == 1 else "#f03769"
-            brick_segments += f"<path d='M {x0:.1f} {yr0:.1f} L {x1:.1f} {yr0:.1f} L {x1:.1f} {yr:.1f}' stroke='{br_col}' stroke-width='1.1' opacity='0.55' fill='none'/>"
+            brick_parts.append(f"<path d='M {x0:.1f} {yr0:.1f} L {x1:.1f} {yr0:.1f} L {x1:.1f} {yr:.1f}' stroke='{br_col}' stroke-width='1.1' opacity='0.55' fill='none'/>")
 
-            # KAMA Line
             k_col = "#f97316" if not p["er_ok"] else ("#22d3ee" if p["kama_up"] else "#facc15")
-            kama_segments += f"<line x1='{x0:.1f}' y1='{yk0:.1f}' x2='{x1:.1f}' y2='{yk:.1f}' stroke='{k_col}' stroke-width='1.8'/>"
+            kama_parts.append(f"<line x1='{x0:.1f}' y1='{yk0:.1f}' x2='{x1:.1f}' y2='{yk:.1f}' stroke='{k_col}' stroke-width='1.8'/>")
 
         if p.get("sig") == "BUY":
-            markers_svg += (
-                f"<polygon points='{x1:.1f},{yst - 2:.1f} {x1 - 6:.1f},{yst + 11:.1f} {x1 + 6:.1f},{yst + 11:.1f}' fill='#00c891' stroke='#052e16' stroke-width='1'/>"
-                f"<text x='{x1:.1f}' y='{yst + 22:.1f}' fill='#4ade80' font-size='9.5' font-weight='bold' text-anchor='middle'>BUY</text>"
-            )
+            marker_parts.append(f"<polygon points='{x1:.1f},{yst - 2:.1f} {x1 - 6:.1f},{yst + 11:.1f} {x1 + 6:.1f},{yst + 11:.1f}' fill='#00c891' stroke='#052e16' stroke-width='1'/>")
+            marker_parts.append(f"<text x='{x1:.1f}' y='{yst + 22:.1f}' fill='#4ade80' font-size='9.5' font-weight='bold' text-anchor='middle'>BUY</text>")
         elif p.get("sig") == "SELL":
-            markers_svg += (
-                f"<polygon points='{x1:.1f},{yst + 2:.1f} {x1 - 6:.1f},{yst - 11:.1f} {x1 + 6:.1f},{yst - 11:.1f}' fill='#f03769' stroke='#450a0a' stroke-width='1'/>"
-                f"<text x='{x1:.1f}' y='{yst - 14:.1f}' fill='#f87171' font-size='9.5' font-weight='bold' text-anchor='middle'>SELL</text>"
-            )
+            marker_parts.append(f"<polygon points='{x1:.1f},{yst + 2:.1f} {x1 - 6:.1f},{yst - 11:.1f} {x1 + 6:.1f},{yst - 11:.1f}' fill='#f03769' stroke='#450a0a' stroke-width='1'/>")
+            marker_parts.append(f"<text x='{x1:.1f}' y='{yst - 14:.1f}' fill='#f87171' font-size='9.5' font-weight='bold' text-anchor='middle'>SELL</text>")
 
-    lvl_svg = ""
+    lvl_parts = []
     if active_tr:
         ent_v = float(active_tr.get("entry", 0.0) or 0.0)
         if ent_v > 0:
             ye = to_y(ent_v)
-            lvl_svg += f"<line x1='{pad_l}' y1='{ye:.1f}' x2='{w - pad_r}' y2='{ye:.1f}' stroke='#60a5fa' stroke-dasharray='4,3' stroke-width='1.3'/>"
+            lvl_parts.append(f"<line x1='{pad_l}' y1='{ye:.1f}' x2='{w - pad_r}' y2='{ye:.1f}' stroke='#60a5fa' stroke-dasharray='4,3' stroke-width='1.3'/>")
         if use_tpsl:
             tp1_v = float(active_tr.get("tp1", 0.0) or 0.0)
             tp2_v = float(active_tr.get("tp2", 0.0) or 0.0)
             sl_v = float(active_tr.get("sl", 0.0) or 0.0)
             if tp1_v > 0:
                 y1 = to_y(tp1_v)
-                lvl_svg += f"<line x1='{pad_l}' y1='{y1:.1f}' x2='{w - pad_r}' y2='{y1:.1f}' stroke='#84cc16' stroke-width='1.2' opacity='0.8'/>"
+                lvl_parts.append(f"<line x1='{pad_l}' y1='{y1:.1f}' x2='{w - pad_r}' y2='{y1:.1f}' stroke='#84cc16' stroke-width='1.2' opacity='0.8'/>")
             if tp2_v > 0:
                 y2 = to_y(tp2_v)
-                lvl_svg += f"<line x1='{pad_l}' y1='{y2:.1f}' x2='{w - pad_r}' y2='{y2:.1f}' stroke='#22c55e' stroke-dasharray='3,3' stroke-width='1.6'/>"
+                lvl_parts.append(f"<line x1='{pad_l}' y1='{y2:.1f}' x2='{w - pad_r}' y2='{y2:.1f}' stroke='#22c55e' stroke-dasharray='3,3' stroke-width='1.6'/>")
             if sl_v > 0:
                 ys = to_y(sl_v)
                 sl_c = "#facc15" if active_tr.get("tp1_hit") else "#ef4444"
-                lvl_svg += (
-                    f"<line x1='{pad_l}' y1='{ys:.1f}' x2='{w - pad_r}' y2='{ys:.1f}' stroke='{sl_c}' stroke-dasharray='6,3' stroke-width='1.8'/>"
-                    f"<rect x='{w - pad_r + 2}' y='{ys - 8:.1f}' width='84' height='16' rx='3' fill='{sl_c}'/>"
-                    f"<text x='{w - pad_r + 44}' y='{ys + 3.5:.1f}' fill='#090d16' font-size='9.5' font-weight='bold' text-anchor='middle'>SL ${sl_v:,.0f}</text>"
-                )
+                lvl_parts.append(f"<line x1='{pad_l}' y1='{ys:.1f}' x2='{w - pad_r}' y2='{ys:.1f}' stroke='{sl_c}' stroke-dasharray='6,3' stroke-width='1.8'/>")
+                lvl_parts.append(f"<rect x='{w - pad_r + 2}' y='{ys - 8:.1f}' width='84' height='16' rx='3' fill='{sl_c}'/>")
+                lvl_parts.append(f"<text x='{w - pad_r + 44}' y='{ys + 3.5:.1f}' fill='#090d16' font-size='9.5' font-weight='bold' text-anchor='middle'>SL ${sl_v:,.0f}</text>")
 
-    price_poly = f"<polyline points='{' '.join(price_coords)}' fill='none' stroke='#e2e8f0' stroke-width='1.4' opacity='0.85'/>"
+    coords_str = " ".join(price_coords)
+    price_poly = f"<polyline points='{coords_str}' fill='none' stroke='#e2e8f0' stroke-width='1.4' opacity='0.85'/>"
     y_live = to_y(live_px)
-    y_st_now = to_y(rk.get("st_line", live_px))
+    st_val_now = rk.get("st_line", live_px)
+    y_st_now = to_y(st_val_now)
     st_now_col = "#00c891" if rk.get("st_trend", 1) == 1 else "#f03769"
+    last_x = to_x(n - 1, n)
 
     live_tags = (
-        f"<circle cx='{to_x(n - 1, n):.1f}' cy='{y_live:.1f}' r='3.5' fill='#38bdf8'/>"
+        f"<circle cx='{last_x:.1f}' cy='{y_live:.1f}' r='3.5' fill='#38bdf8'/>"
         f"<rect x='{w - pad_r + 2}' y='{y_st_now - 8:.1f}' width='84' height='16' rx='3' fill='{st_now_col}'/>"
-        f"<text x='{w - pad_r + 44}' y='{y_st_now + 3.5:.1f}' fill='#090d16' font-size='9.5' font-weight='bold' text-anchor='middle'>ST ${rk.get('st_line', 0):,.0f}</text>"
+        f"<text x='{w - pad_r + 44}' y='{y_st_now + 3.5:.1f}' fill='#090d16' font-size='9.5' font-weight='bold' text-anchor='middle'>ST ${st_val_now:,.0f}</text>"
         f"<rect x='{w - pad_r + 2}' y='{y_live - 8:.1f}' width='84' height='16' rx='3' fill='#38bdf8'/>"
         f"<text x='{w - pad_r + 44}' y='{y_live + 3.5:.1f}' fill='#090d16' font-size='9.5' font-weight='bold' text-anchor='middle'>Px ${live_px:,.0f}</text>"
     )
 
-    return f"""
-    <svg viewBox='0 0 {w} {h}' style='width:100%; height:auto; background:#090d16; border-radius:8px; display:block;'>
-        {grid_svg}
-        {brick_segments}
-        {kama_segments}
-        {st_segments}
-        {lvl_svg}
-        {price_poly}
-        {markers_svg}
-        {live_tags}
-    </svg>
-    """
+    svg_inner = (
+        "".join(grid_parts)
+        + "".join(brick_parts)
+        + "".join(kama_parts)
+        + "".join(st_parts)
+        + "".join(lvl_parts)
+        + price_poly
+        + "".join(marker_parts)
+        + live_tags
+    )
+    return f"<svg viewBox='0 0 {w} {h}' style='width:100%; height:auto; background:#090d16; border-radius:8px; display:block;'>{svg_inner}</svg>"
 
 # ============================================================================
-# 24x7 BACKGROUND WORKER (MULTI-TIMEFRAME SYNC + DELTA ORDER EXECUTION)
+# 24x7 BACKGROUND WORKER (NON-BLOCKING STARTUP + MULTI-TF SYNC)
 # ============================================================================
 def _cfg_signature(cfg: dict) -> str:
     return json.dumps(cfg, sort_keys=True)
 
 def background_worker(eng, worker_id):
     last_cfg_sig = ""
-    threading.Thread(target=auto_verify_delta_demo_wallet, args=(eng,), daemon=True).start()
+
+    def _init_meta():
+        eng["server_ip"] = fetch_server_public_ip()
+        auto_verify_delta_demo_wallet(eng)
+        models = fetch_available_api_models(eng.get("api_key", ""))
+        eng["available_models"] = models
+        if models:
+            eng["active_ai_model"] = "🟢 " + models[0] + " (Auto)"
+        eng["models_fetched"] = True
+
+    threading.Thread(target=_init_meta, daemon=True).start()
 
     while True:
         if eng.get("worker_id") != worker_id:
@@ -1244,7 +1222,6 @@ def background_worker(eng, worker_id):
                 eng["px"] = px
                 eng["last_update"] = ist_str
 
-                # Update live active trade PnL every second
                 act_tr = eng.get("active_trade")
                 if act_tr is not None:
                     t_mult = int(act_tr.get("lot_mult", 1))
@@ -1253,99 +1230,97 @@ def background_worker(eng, worker_id):
                     act_tr["weighted_pts"] = round(move * t_mult, 1)
                     act_tr["peak_pts"] = round(max(act_tr["peak_pts"], move), 1)
 
-                cfg_snap = dict(eng["cfg"])
-                cur_sig = _cfg_signature(cfg_snap)
-                cfg_changed = (cur_sig != last_cfg_sig)
-                poll_interval = 6 if cfg_snap["timeframe"] == "1m" else 10
+            cfg_snap = dict(eng["cfg"])
+            cur_sig = _cfg_signature(cfg_snap)
+            cfg_changed = (cur_sig != last_cfg_sig)
+            poll_interval = 6 if cfg_snap["timeframe"] == "1m" else 10
 
-                if cfg_changed or (now_ts - eng["last_kline_ts"] >= poll_interval):
-                    rk_data = fetch_renko_kama_engine(cfg_snap)
-                    if rk_data and "error" not in rk_data:
-                        prev_sig_ts = eng.get("last_handled_sig_ts", 0)
-                        prev_active = eng.get("active_trade")
-                        eng["renko"] = rk_data
-                        eng["signal_history"] = rk_data.get("trade_records", [])
-                        eng["loss_streak"] = rk_data.get("sim_loss_streak", 0)
-                        eng["deficit_pts"] = rk_data.get("sim_deficit_pts", 0.0)
+            if cfg_changed or (now_ts - eng["last_kline_ts"] >= poll_interval):
+                rk_data = fetch_renko_kama_engine(cfg_snap)
+                if rk_data and "error" not in rk_data:
+                    eng["last_err"] = None
+                    if eng["px"] <= 0:
+                        eng["px"] = rk_data.get("last_confirmed_close", 0.0)
+                        eng["last_update"] = ist_str
 
-                        latest_tr = eng["signal_history"][0] if eng["signal_history"] else None
-                        new_active = latest_tr if (latest_tr and "ACTIVE" in latest_tr["status"]) else None
+                    prev_sig_ts = eng.get("last_handled_sig_ts", 0)
+                    prev_active = eng.get("active_trade")
+                    eng["renko"] = rk_data
+                    eng["signal_history"] = rk_data.get("trade_records", [])
+                    eng["loss_streak"] = rk_data.get("sim_loss_streak", 0)
+                    eng["deficit_pts"] = rk_data.get("sim_deficit_pts", 0.0)
 
-                        if cfg_changed or prev_sig_ts == 0:
-                            # Initial sync or user changed TF/settings: sync dashboard without firing historical Delta orders
-                            eng["last_handled_sig_ts"] = rk_data.get("last_sig_bar_ts", 0)
+                    latest_tr = eng["signal_history"][0] if eng["signal_history"] else None
+                    new_active = latest_tr if (latest_tr and "ACTIVE" in latest_tr["status"]) else None
+
+                    if cfg_changed or prev_sig_ts == 0:
+                        eng["last_handled_sig_ts"] = rk_data.get("last_sig_bar_ts", 0)
+                        eng["active_trade"] = new_active
+                        if new_active:
+                            eng["current_lot_mult"] = new_active.get("lot_mult", 1)
+                            eng["current_lot_size"] = new_active.get("lot_size", cfg_snap["base_lot"])
+                            eng["last_lot_reason"] = new_active.get("lot_reason", "")
+                    else:
+                        new_sig_ts = rk_data.get("last_sig_bar_ts", 0)
+                        if new_sig_ts > prev_sig_ts and new_active is not None:
+                            eng["last_handled_sig_ts"] = new_sig_ts
+                            l_mult, l_rsn = decide_lot_multiplier_with_ai(eng, new_active["type"], eng["loss_streak"], eng["deficit_pts"])
+                            final_lots = max(1, int(cfg_snap["base_lot"])) * l_mult
+                            new_active["lot_mult"] = l_mult
+                            new_active["lot_size"] = final_lots
+                            new_active["lot_reason"] = l_rsn
+                            eng["current_lot_mult"] = l_mult
+                            eng["current_lot_size"] = final_lots
+                            eng["last_lot_reason"] = l_rsn
+
+                            had_prev = prev_active is not None
+                            prev_lots = int(prev_active.get("lot_size", 1)) if had_prev else 0
                             eng["active_trade"] = new_active
-                            if new_active:
-                                eng["current_lot_mult"] = new_active.get("lot_mult", 1)
-                                eng["current_lot_size"] = new_active.get("lot_size", cfg_snap["base_lot"])
-                                eng["last_lot_reason"] = new_active.get("lot_reason", "")
+                            eng["sound_event"] = {"id": now_ts, "type": "BULL" if new_active["type"] == "BUY" else "BEAR"}
+
+                            execute_delta_entry_and_exit(
+                                eng,
+                                action_kind="FLIP" if had_prev else "OPEN",
+                                direction=new_active["type"],
+                                target_lot=final_lots,
+                                close_prev_lot=prev_lots,
+                                note=new_active["sig_kind"] + " " + new_active["type"]
+                            )
+                        elif prev_active is not None and new_active is None:
+                            eng["active_trade"] = None
+                            eng["sound_event"] = {"id": now_ts, "type": "EXIT"}
+                            execute_delta_entry_and_exit(
+                                eng,
+                                action_kind="CLOSE_ONLY",
+                                direction=prev_active["type"],
+                                target_lot=0,
+                                close_prev_lot=int(prev_active.get("lot_size", 1)),
+                                note="Confirmed Exit"
+                            )
                         else:
-                            # Live confirmed candle events -> execute on Delta Demo!
-                            new_sig_ts = rk_data.get("last_sig_bar_ts", 0)
+                            if prev_active is not None and new_active is not None and prev_active.get("bar_ts") == new_active.get("bar_ts"):
+                                new_active["lot_mult"] = prev_active.get("lot_mult", new_active["lot_mult"])
+                                new_active["lot_size"] = prev_active.get("lot_size", new_active["lot_size"])
+                                new_active["lot_reason"] = prev_active.get("lot_reason", new_active["lot_reason"])
+                                if new_active.get("tp1_hit") and not prev_active.get("tp1_hit"):
+                                    eng["sound_event"] = {"id": now_ts, "type": "TRAIL"}
+                            eng["active_trade"] = new_active
 
-                            if new_sig_ts > prev_sig_ts and new_active is not None:
-                                eng["last_handled_sig_ts"] = new_sig_ts
-                                l_mult, l_rsn = decide_lot_multiplier_with_ai(eng, new_active["type"], eng["loss_streak"], eng["deficit_pts"])
-                                final_lots = max(1, int(cfg_snap["base_lot"])) * l_mult
-                                new_active["lot_mult"] = l_mult
-                                new_active["lot_size"] = final_lots
-                                new_active["lot_reason"] = l_rsn
-                                eng["current_lot_mult"] = l_mult
-                                eng["current_lot_size"] = final_lots
-                                eng["last_lot_reason"] = l_rsn
-
-                                had_prev = prev_active is not None
-                                prev_lots = int(prev_active.get("lot_size", 1)) if had_prev else 0
-                                eng["active_trade"] = new_active
-                                eng["sound_event"] = {"id": now_ts, "type": "BULL" if new_active["type"] == "BUY" else "BEAR"}
-
-                                execute_delta_entry_and_exit(
-                                    eng,
-                                    action_kind="FLIP" if had_prev else "OPEN",
-                                    direction=new_active["type"],
-                                    target_lot=final_lots,
-                                    close_prev_lot=prev_lots,
-                                    note=f"{new_active['sig_kind']} {new_active['type']}"
-                                )
-
-                            elif prev_active is not None and new_active is None:
-                                # Active trade closed on confirmed bar (SL / TP2 / Trail) -> close Delta Demo position!
-                                eng["active_trade"] = None
-                                eng["sound_event"] = {"id": now_ts, "type": "EXIT"}
-                                execute_delta_entry_and_exit(
-                                    eng,
-                                    action_kind="CLOSE_ONLY",
-                                    direction=prev_active["type"],
-                                    target_lot=0,
-                                    close_prev_lot=int(prev_active.get("lot_size", 1)),
-                                    note="Confirmed Exit"
-                                )
-                            else:
-                                # Keep active trade synced (updated SL / TP1 / TP2 status)
-                                if prev_active is not None and new_active is not None and prev_active.get("bar_ts") == new_active.get("bar_ts"):
-                                    new_active["lot_mult"] = prev_active.get("lot_mult", new_active["lot_mult"])
-                                    new_active["lot_size"] = prev_active.get("lot_size", new_active["lot_size"])
-                                    new_active["lot_reason"] = prev_active.get("lot_reason", new_active["lot_reason"])
-                                    if new_active.get("tp1_hit") and not prev_active.get("tp1_hit"):
-                                        eng["sound_event"] = {"id": now_ts, "type": "TRAIL"}
-                                eng["active_trade"] = new_active
-
-                        last_cfg_sig = cur_sig
-                    elif rk_data and "error" in rk_data:
-                        eng["last_err"] = rk_data["error"]
-                    eng["last_kline_ts"] = now_ts
+                    last_cfg_sig = cur_sig
+                elif rk_data and "error" in rk_data:
+                    eng["last_err"] = rk_data["error"]
+                eng["last_kline_ts"] = now_ts
 
         except Exception as e:
             eng["last_err"] = str(e)
-        time.sleep(1)
+        time.sleep(1.5)
 
 @st.cache_resource
-def get_master_engine_v28_0():
+def get_master_engine_v28_1():
     wid = int(time.time() * 1000)
-    srv_ip = fetch_server_public_ip()
     eng = {
         "worker_id": wid, "px": 0.0, "last_update": "--:--:--",
-        "server_ip": srv_ip,
+        "server_ip": "Detecting...",
         "delta_base_url": "https://cdn-ind.testnet.deltaex.org",
         "delta_api_key": HARDCODED_DELTA_API_KEY,
         "delta_api_secret": HARDCODED_DELTA_API_SECRET,
@@ -1388,26 +1363,20 @@ def get_master_engine_v28_0():
         "last_kline_ts": 0.0, "last_handled_sig_ts": 0,
         "renko": {},
         "available_models": [], "models_fetched": False,
-        "active_ai_model": "🔍 Auto-Scanning Models...",
+        "active_ai_model": "🟢 Auto-AI Ready",
         "sound_event": {"id": 0.0, "type": "BULL"},
         "api_key": "", "last_err": None
     }
     threading.Thread(target=background_worker, args=(eng, wid), daemon=True).start()
     return eng
 
-eng = get_master_engine_v28_0()
+eng = get_master_engine_v28_1()
 
 try:
     if "GEMINI_API_KEY" in st.secrets:
         eng["api_key"] = str(st.secrets["GEMINI_API_KEY"]).strip()
 except Exception:
     pass
-
-if not eng.get("models_fetched"):
-    eng["available_models"] = fetch_available_api_models(eng.get("api_key", ""))
-    if eng["available_models"]:
-        eng["active_ai_model"] = f"🟢 {eng['available_models'][0]} (Auto)"
-    eng["models_fetched"] = True
 
 if "last_played_sound_id" not in st.session_state:
     st.session_state["last_played_sound_id"] = 0.0
@@ -1418,106 +1387,104 @@ if "last_played_sound_id" not in st.session_state:
 with st.sidebar:
     st.markdown("### ⚙️ Renko ST + KAMA सेटिंग्स")
     st.caption("स्टेप 1: रैंकों बॉक्स और सुपरट्रेंड")
-    eng["cfg"]["use_auto_box"] = st.checkbox("Auto Box Size (Daily ATR-5)", value=eng["cfg"]["use_auto_box"])
+    eng["cfg"]["use_auto_box"] = st.checkbox("Auto Box Size (Daily ATR-5)", value=bool(eng["cfg"]["use_auto_box"]))
     eng["cfg"]["atr_period"] = int(st.number_input("Daily ATR पीरियड", min_value=1, max_value=30, value=int(eng["cfg"]["atr_period"])))
     eng["cfg"]["range_divisor"] = float(st.number_input("रेंज डिवाइजर (10=बड़ा, 15=मीडियम, 20=छोटा)", min_value=1.0, max_value=60.0, value=float(eng["cfg"]["range_divisor"]), step=1.0))
     eng["cfg"]["manual_box"] = float(st.number_input("मैनुअल बॉक्स साइज (Auto बंद होने पर)", min_value=10.0, max_value=2000.0, value=float(eng["cfg"]["manual_box"]), step=10.0))
     eng["cfg"]["st_factor"] = float(st.number_input("रैंकों सुपरट्रेंड मल्टीप्लायर (ब्रिक्स)", min_value=1.0, max_value=8.0, value=float(eng["cfg"]["st_factor"]), step=0.5))
-    eng["cfg"]["use_gaussian"] = st.checkbox("Gaussian स्मूदिंग चालू रखें", value=eng["cfg"]["use_gaussian"])
+    eng["cfg"]["use_gaussian"] = st.checkbox("Gaussian स्मूदिंग चालू रखें", value=bool(eng["cfg"]["use_gaussian"]))
     eng["cfg"]["gauss_period"] = int(st.number_input("Gaussian पीरियड", min_value=2, max_value=100, value=int(eng["cfg"]["gauss_period"])))
 
-    st.divider()
+    st.markdown("---")
     st.caption("स्टेप 2: KAMA एवं स्ट्रीक फ़िल्टर")
-    eng["cfg"]["kama_src_type"] = st.selectbox("KAMA सोर्स", ["Renko Brick (rClose)", "Candle Close"], index=0 if eng["cfg"]["kama_src_type"] == "Renko Brick (rClose)" else 1)
+    kama_opts = ["Renko Brick (rClose)", "Candle Close"]
+    k_idx = 0 if eng["cfg"]["kama_src_type"] == kama_opts[0] else 1
+    eng["cfg"]["kama_src_type"] = st.selectbox("KAMA सोर्स", kama_opts, index=k_idx)
     eng["cfg"]["kama_len"] = int(st.number_input("KAMA पीरियड", min_value=5, max_value=100, value=int(eng["cfg"]["kama_len"])))
-    eng["cfg"]["use_kama_er"] = st.checkbox("KAMA साइडवेज़ (ER) फ़िल्टर", value=eng["cfg"]["use_kama_er"])
+    eng["cfg"]["use_kama_er"] = st.checkbox("KAMA साइडवेज़ (ER) फ़िल्टर", value=bool(eng["cfg"]["use_kama_er"]))
     eng["cfg"]["min_kama_er"] = float(st.number_input("न्यूनतम KAMA ER", min_value=0.05, max_value=0.60, value=float(eng["cfg"]["min_kama_er"]), step=0.05))
-    eng["cfg"]["use_streak_filter"] = st.checkbox("Max Brick Streak Filter", value=eng["cfg"]["use_streak_filter"])
+    eng["cfg"]["use_streak_filter"] = st.checkbox("Max Brick Streak Filter", value=bool(eng["cfg"]["use_streak_filter"]))
     eng["cfg"]["max_brick_streak"] = int(st.number_input("अधिकतम लगातार ब्रिक्स", min_value=2, max_value=12, value=int(eng["cfg"]["max_brick_streak"])))
 
-    st.divider()
+    st.markdown("---")
     st.caption("स्टेप 3: TP / SL / ट्रेलिंग / ब्रोकरेज")
     eng["cfg"]["tp1_bricks"] = float(st.number_input("TP1 टारगेट (ब्रिक्स)", min_value=0.4, max_value=5.0, value=float(eng["cfg"]["tp1_bricks"]), step=0.05))
     eng["cfg"]["tp2_bricks"] = float(st.number_input("TP2 रनर टारगेट (ब्रिक्स)", min_value=1.0, max_value=10.0, value=float(eng["cfg"]["tp2_bricks"]), step=0.1))
     eng["cfg"]["sl_bricks"] = float(st.number_input("Stop Loss दूरी (ब्रिक्स)", min_value=0.5, max_value=5.0, value=float(eng["cfg"]["sl_bricks"]), step=0.1))
-    eng["cfg"]["use_trail_beyond_tp2"] = st.checkbox("TP2 के बाद प्रॉफिट ट्रेलिंग", value=eng["cfg"]["use_trail_beyond_tp2"])
+    eng["cfg"]["use_trail_beyond_tp2"] = st.checkbox("TP2 के बाद प्रॉफिट ट्रेलिंग", value=bool(eng["cfg"]["use_trail_beyond_tp2"]))
     eng["cfg"]["trail_lock_bricks"] = float(st.number_input("TP2 ट्रेलिंग गैप (ब्रिक्स)", min_value=0.3, max_value=3.0, value=float(eng["cfg"]["trail_lock_bricks"]), step=0.1))
-    eng["cfg"]["anti_wick_sl"] = st.checkbox("Anti-Wick Renko SL", value=eng["cfg"]["anti_wick_sl"])
+    eng["cfg"]["anti_wick_sl"] = st.checkbox("Anti-Wick Renko SL", value=bool(eng["cfg"]["anti_wick_sl"]))
     eng["cfg"]["brok_pts"] = float(st.number_input("ब्रोकरेज/फीस प्रति ट्रेड (Pts)", min_value=0.0, max_value=100.0, value=float(eng["cfg"]["brok_pts"]), step=1.0))
 
-    st.divider()
+    st.markdown("---")
     st.caption("स्टेप 4: Delta Demo लॉट और AI रिकवरी")
-    eng["delta_enabled"] = st.checkbox("⚡ Delta Demo ऑटो ऑर्डर चालू", value=eng.get("delta_enabled", True))
+    eng["delta_enabled"] = st.checkbox("⚡ Delta Demo ऑटो ऑर्डर चालू", value=bool(eng.get("delta_enabled", True)))
     eng["cfg"]["base_lot"] = int(st.number_input("Base Lot Size", min_value=1, max_value=20, value=int(eng["cfg"]["base_lot"])))
     eng["cfg"]["max_lot_mult"] = int(st.number_input("AI Max Recovery Multiplier (1 = Fixed)", min_value=1, max_value=5, value=int(eng["cfg"]["max_lot_mult"])))
 
 # ============================================================================
-# TOP STATUS BAR: SERVER IP + AI MODEL + DELTA DEMO + REFRESH
+# TOP CONTROL BAR (ALWAYS VISIBLE IMMEDIATELY — TIMEFRAME + MODE + CONTROLS)
 # ============================================================================
-ip_col1, ip_col2, ip_col3, ip_col4 = st.columns([0.28, 0.28, 0.30, 0.14])
-with ip_col1:
-    st.markdown(clean_html(f"""
-    <div class='ip-badge-box'>
-        <span>🌐 <b>Server IP:</b></span>
-        <code style='color:#facc15; background:#1e293b; padding:2px 8px; border-radius:5px; font-size:13px; font-weight:900;'>{eng.get('server_ip', '--')}</code>
-    </div>
-    """), unsafe_allow_html=True)
-
-with ip_col2:
-    st.markdown(clean_html(f"""
-    <div class='ai-badge-box'>
-        <span>🧠 <b>AI Model:</b></span>
-        <b style='color:#4ade80; font-size:13px;'>{eng.get('active_ai_model', 'Auto')}</b>
-    </div>
-    """), unsafe_allow_html=True)
-
-with ip_col3:
-    st.markdown(clean_html(f"""
-    <div class='delta-badge-box'>
-        <span>⚡ <b>Delta Demo:</b></span>
-        <span style='color:#38bdf8; font-weight:700;'>{eng.get('delta_last_status', 'Ready')}</span>
-    </div>
-    """), unsafe_allow_html=True)
-
-with ip_col4:
-    if st.button("🔄 Refresh IP"):
-        eng["server_ip"] = fetch_server_public_ip()
-        threading.Thread(target=auto_verify_delta_demo_wallet, args=(eng,), daemon=True).start()
-
-# ============================================================================
-# MAIN QUICK CONTROL BAR: TIMEFRAME + ENTRY MODE + TP/SL TOGGLE + REFRESH + SOUND
-# ============================================================================
-c_tf, c_mode, c_tpsl, c_ref, c_snd = st.columns([0.15, 0.28, 0.22, 0.21, 0.14])
+c_tf, c_mode, c_tpsl, c_ref, c_snd = st.columns([0.18, 0.28, 0.22, 0.18, 0.14])
 
 with c_tf:
-    cur_tf_idx = TF_OPTIONS.index(eng["cfg"]["timeframe"]) if eng["cfg"]["timeframe"] in TF_OPTIONS else 2
-    eng["cfg"]["timeframe"] = st.selectbox("⏱️ टाइमफ्रेम", TF_OPTIONS, index=cur_tf_idx, label_visibility="collapsed")
+    cur_tf = eng["cfg"].get("timeframe", "5m")
+    cur_tf_idx = TF_OPTIONS.index(cur_tf) if cur_tf in TF_OPTIONS else 2
+    sel_tf = st.selectbox("⏱️ टाइमफ्रेम (TF)", TF_OPTIONS, index=cur_tf_idx)
+    if sel_tf != cur_tf:
+        eng["cfg"]["timeframe"] = sel_tf
+        eng["last_kline_ts"] = 0.0
 
 with c_mode:
     mode_opts = ["ST Flip + Brick Step + KAMA", "Only ST Flip + KAMA (Clean)"]
-    eng["cfg"]["sig_mode"] = st.selectbox("📌 एंट्री मोड", mode_opts, index=0 if eng["cfg"]["sig_mode"] == mode_opts[0] else 1, label_visibility="collapsed")
-
-with c_tpsl:
-    eng["cfg"]["use_tpsl_engine"] = st.checkbox("🎯 TP/SL + Trail (बंद = Flip)", value=eng["cfg"]["use_tpsl_engine"])
-
-with c_ref:
-    if st.button("🔄 चार्ट / सिग्नल रिफ्रेश"):
+    cur_m = eng["cfg"].get("sig_mode", mode_opts[0])
+    m_idx = 0 if cur_m == mode_opts[0] else 1
+    sel_mode = st.selectbox("📌 एंट्री मोड", mode_opts, index=m_idx)
+    if sel_mode != cur_m:
+        eng["cfg"]["sig_mode"] = sel_mode
         eng["last_kline_ts"] = 0.0
 
+with c_tpsl:
+    st.markdown("<div style='height:26px;'></div>", unsafe_allow_html=True)
+    sel_tpsl = st.checkbox("🎯 TP/SL + Trail (बंद = Flip)", value=bool(eng["cfg"]["use_tpsl_engine"]))
+    if sel_tpsl != eng["cfg"]["use_tpsl_engine"]:
+        eng["cfg"]["use_tpsl_engine"] = sel_tpsl
+        eng["last_kline_ts"] = 0.0
+
+with c_ref:
+    st.markdown("<div style='height:26px;'></div>", unsafe_allow_html=True)
+    if st.button("🔄 रिफ्रेश / IP"):
+        eng["last_kline_ts"] = 0.0
+        threading.Thread(target=lambda: (eng.__setitem__("server_ip", fetch_server_public_ip()), auto_verify_delta_demo_wallet(eng)), daemon=True).start()
+
 with c_snd:
+    st.markdown("<div style='height:26px;'></div>", unsafe_allow_html=True)
     sound_enabled = st.checkbox("🔊 साउंड", value=True)
 
-dashboard_slot = st.empty()
-audio_slot = st.empty()
+# ============================================================================
+# LIVE DASHBOARD RENDERER (NO NESTED F-STRINGS, 100% PYTHON 3.8–3.13 SAFE)
+# ============================================================================
+def render_live_dashboard():
+    srv_ip_txt = str(eng.get("server_ip", "Detecting..."))
+    ai_mod_txt = str(eng.get("active_ai_model", "Auto"))
+    delta_st_txt = str(eng.get("delta_last_status", "Ready"))
 
-while True:
+    st.markdown(clean_html(
+        "<div style='display:grid; grid-template-columns:1fr 1fr 1.2fr; gap:10px; margin-bottom:10px;'>"
+        "<div class='ip-badge-box'><span>🌐 <b>Server IP:</b></span>"
+        "<code style='color:#facc15; background:#1e293b; padding:2px 8px; border-radius:5px; font-size:13px; font-weight:900;'>" + srv_ip_txt + "</code></div>"
+        "<div class='ai-badge-box'><span>🧠 <b>AI Model:</b></span>"
+        "<b style='color:#4ade80; font-size:13px;'>" + ai_mod_txt + "</b></div>"
+        "<div class='delta-badge-box'><span>⚡ <b>Delta Demo:</b></span>"
+        "<span style='color:#38bdf8; font-weight:700;'>" + delta_st_txt + "</span></div>"
+        "</div>"
+    ), unsafe_allow_html=True)
+
     curr_snd = eng.get("sound_event", {"id": 0.0, "type": "BULL"})
     if sound_enabled and curr_snd["id"] > 0 and curr_snd["id"] != st.session_state["last_played_sound_id"]:
         st.session_state["last_played_sound_id"] = curr_snd["id"]
         b64 = create_sound_b64(curr_snd["type"])
-        audio_slot.empty()
-        with audio_slot:
-            components.html(f'<audio autoplay="true"><source src="data:audio/wav;base64,{b64}" type="audio/wav"></audio>', height=0, width=0)
+        components.html('<audio autoplay="true"><source src="data:audio/wav;base64,' + b64 + '" type="audio/wav"></audio>', height=0, width=0)
 
     rk = eng.get("renko", {})
     if eng["px"] > 0 and rk.get("st_line", 0.0) > 0:
@@ -1538,180 +1505,190 @@ while True:
         if act_tr:
             t_mult = int(act_tr.get("lot_mult", 1))
             t_lots = int(act_tr.get("lot_size", 1))
+            dir_icon = "🟢" if act_tr["type"] == "BUY" else "🔴"
             banner_cls = "lock-buy" if act_tr["type"] == "BUY" else "lock-sell"
             if cfg["use_tpsl_engine"]:
                 tp_badge = "🚀 TP2 TRAIL ON" if act_tr.get("tp2_hit") else ("✅ TP1 HIT (SL SAFE)" if act_tr.get("tp1_hit") else "🎯 TARGETS LIVE")
-                banner_title = f"{'🟢' if act_tr['type']=='BUY' else '🔴'} {act_tr['type']} चालू [{tf_lbl} | 📦 {t_lots}L ({t_mult}x)] — {tp_badge}"
+                banner_title = f"{dir_icon} {act_tr['type']} चालू [{tf_lbl} | 📦 {t_lots}L ({t_mult}x)] — {tp_badge}"
                 banner_sub = (
-                    f"एंट्री: ${act_tr['entry']:,.1f} | TP1: <b style='color:#84cc16;'>${act_tr.get('tp1',0):,.1f}</b> | "
-                    f"TP2: <b style='color:#4ade80;'>${act_tr.get('tp2',0):,.1f}</b> | "
-                    f"SL: <b style='color:#facc15;'>${act_tr.get('sl',0):,.1f}</b> | Peak: +{act_tr['peak_pts']:.1f}p"
+                    f"एंट्री: ${act_tr['entry']:,.1f} | TP1: <b style='color:#84cc16;'>${act_tr.get('tp1', 0):,.1f}</b> | "
+                    f"TP2: <b style='color:#4ade80;'>${act_tr.get('tp2', 0):,.1f}</b> | "
+                    f"SL: <b style='color:#facc15;'>${act_tr.get('sl', 0):,.1f}</b> | Peak: +{act_tr['peak_pts']:.1f}p"
                 )
             else:
-                banner_title = f"{'🟢' if act_tr['type']=='BUY' else '🔴'} {act_tr['type']} चालू [{tf_lbl} | 📦 {t_lots}L ({t_mult}x)] — FLIP-TO-FLIP"
+                banner_title = f"{dir_icon} {act_tr['type']} चालू [{tf_lbl} | 📦 {t_lots}L ({t_mult}x)] — FLIP-TO-FLIP"
                 banner_sub = f"एंट्री: ${act_tr['entry']:,.1f} | Peak: +{act_tr['peak_pts']:.1f}p | Reversal ST: <b>${st_line_px:,.1f} ({st_dist_pts:.0f}p दूर)</b>"
-            right_stat_label = f"LIVE PNL ({t_mult}x = {act_tr.get('weighted_pts', act_tr['live_pts']):+.0f}p)"
+            w_live = act_tr.get("weighted_pts", act_tr["live_pts"])
+            right_stat_label = f"LIVE PNL ({t_mult}x = {w_live:+.0f}p)"
             right_stat_val = f"{act_tr['live_pts']:+.1f} Pts"
             right_stat_col = "#4ade80" if act_tr["live_pts"] >= 0 else "#f87171"
         else:
             banner_cls = "lock-wait"
             banner_title = f"⚪ अगले Renko ST + KAMA कन्फर्म्ड सिग्नल की प्रतीक्षा ({tf_lbl} | {conf_status_txt})"
-            banner_sub = f"1 Brick: ${box_sz:,.1f} | KAMA: ${rk.get('kama',0):,.1f} (ER: {rk.get('er',0):.2f}) | ST Line: ${st_line_px:,.1f} ({st_dist_pts:.0f}p दूर)"
+            banner_sub = f"1 Brick: ${box_sz:,.1f} | KAMA: ${rk.get('kama', 0):,.1f} (ER: {rk.get('er', 0):.2f}) | ST Line: ${st_line_px:,.1f} ({st_dist_pts:.0f}p दूर)"
             right_stat_label = "ST DISTANCE"
             right_stat_val = f"{st_dist_pts:.0f} Pts"
             right_stat_col = "#facc15"
 
         svg_chart_html = build_renko_kama_svg_chart(rk, eng["px"], act_tr, cfg["use_tpsl_engine"])
 
-        hist_cards = ""
+        hist_parts = []
         for h in eng.get("signal_history", []):
             h_cls = "ic-bull" if h["type"] == "BUY" else "ic-bear"
             h_col = "#4ade80" if h["type"] == "BUY" else "#f87171"
             p_col = "#4ade80" if h["live_pts"] >= 0 else "#f87171"
             is_act = "ACTIVE" in h["status"]
-            sts_badge = f"🟢 {h['status']}" if is_act else f"🏁 {h['status']}"
+            sts_badge = ("🟢 " + h["status"]) if is_act else ("🏁 " + h["status"])
             h_mult = int(h.get("lot_mult", 1))
             h_lots = int(h.get("lot_size", 1))
             w_pts = h.get("weighted_pts", h["live_pts"] * h_mult)
             lot_col = "#facc15" if h_mult > 1 else "#38bdf8"
             lot_tag = f"<span style='background:#1e1b4b; border:1px solid {lot_col}; color:{lot_col}; padding:1px 7px; border-radius:5px; font-size:11px; font-weight:800; margin-left:6px;'>📦 {h_lots}L ({h_mult}x)</span>"
+            lot_rsn_txt = h.get("lot_reason", "1x Base Lot")
 
-            hist_cards += f"""
-            <div class='item-card {h_cls}' style='display:flex; justify-content:space-between; align-items:center;'>
-                <div>
-                    <b style='color:{h_col}; font-size:13.5px;'>{h['open_time']} — {h['type']} @ ${h['entry']:,.1f}</b>
-                    {lot_tag}
-                    <span style='font-size:11.5px; color:#facc15; margin-left:6px;'>[{sts_badge}]</span><br>
-                    <span style='color:#cbd5e1; font-size:12px;'>{h['entry_reason']}</span><br>
-                    <span style='color:#e9d5ff; font-size:11.5px;'>🧠 {h.get('lot_reason', '1x Base Lot')}</span><br>
-                    <span style='color:#38bdf8; font-size:11.8px;'>{h['exit_reason']}</span>
-                </div>
-                <div style='text-align:right; min-width:120px;'>
-                    <div style='font-size:15.5px; font-weight:900; color:{p_col};'>{h['live_pts']:+.1f}p</div>
-                    <div style='font-size:11.5px; font-weight:800; color:#facc15;'>{h_mult}x: {w_pts:+.1f}p</div>
-                    <div style='font-size:10.8px; color:#94a3b8;'>Peak: +{h['peak_pts']:.1f}p</div>
-                </div>
-            </div>
-            """
+            hist_parts.append(
+                f"<div class='item-card {h_cls}' style='display:flex; justify-content:space-between; align-items:center;'>"
+                f"<div>"
+                f"<b style='color:{h_col}; font-size:13.5px;'>{h['open_time']} — {h['type']} @ ${h['entry']:,.1f}</b>"
+                f"{lot_tag}"
+                f"<span style='font-size:11.5px; color:#facc15; margin-left:6px;'>[{sts_badge}]</span><br>"
+                f"<span style='color:#cbd5e1; font-size:12px;'>{h['entry_reason']}</span><br>"
+                f"<span style='color:#e9d5ff; font-size:11.5px;'>🧠 {lot_rsn_txt}</span><br>"
+                f"<span style='color:#38bdf8; font-size:11.8px;'>{h['exit_reason']}</span>"
+                f"</div>"
+                f"<div style='text-align:right; min-width:120px;'>"
+                f"<div style='font-size:15.5px; font-weight:900; color:{p_col};'>{h['live_pts']:+.1f}p</div>"
+                f"<div style='font-size:11.5px; font-weight:800; color:#facc15;'>{h_mult}x: {w_pts:+.1f}p</div>"
+                f"<div style='font-size:10.8px; color:#94a3b8;'>Peak: +{h['peak_pts']:.1f}p</div>"
+                f"</div></div>"
+            )
+        hist_cards = "".join(hist_parts)
 
         net_p = bt.get("net_profit", 0.0)
         net_col = "#4ade80" if net_p >= 0 else "#f87171"
+        net_dot = "🟢" if net_p >= 0 else "🔴"
         wr_val = bt.get("win_rate", 0.0)
         wr_col = "#4ade80" if wr_val >= 60.0 else "#facc15"
+        er_col = "#4ade80" if rk.get("er_ok") else "#f97316"
         mode_lbl = "TP/SL + Trail" if cfg["use_tpsl_engine"] else "Flip-to-Flip"
+        tp2_suffix = (" | 🎯 TP2: " + str(bt.get("tp2_hits", 0))) if cfg["use_tpsl_engine"] else ""
+        box_mode_lbl = "Auto Daily ATR-5" if cfg["use_auto_box"] else "Manual"
+        def_val = float(eng.get("deficit_pts", 0.0))
+        def_col = "#f87171" if def_val > 0 else "#4ade80"
+        l_stk = int(eng.get("loss_streak", 0))
+        tot_trds = bt.get("tot_trades", 0)
+        wins_v = bt.get("wins", 0)
+        losses_v = bt.get("losses", 0)
+        blk_v = bt.get("blocked", 0)
+        gp_v = bt.get("gross_profit", 0.0)
+        gl_v = bt.get("gross_loss", 0.0)
+        brk_v = bt.get("total_brok", 0.0)
 
-        bt_table_html = f"""
-        <table class='bt-table'>
-            <tr><td style='color:#94a3b8;'>RENKO ST + KAMA ({tf_lbl})</td><td style='text-align:right; font-weight:900; color:{conf_status_col};'>{conf_status_txt}</td></tr>
-            <tr><td style='color:#94a3b8;'>1 Brick | KAMA ER</td><td style='text-align:right; color:{"#4ade80" if rk.get("er_ok") else "#f97316"}; font-weight:700;'>{box_sz:.1f} pts | ER: {rk.get('er', 0):.2f}</td></tr>
-            <tr><td style='color:#94a3b8;'>Mode | Blocked</td><td style='text-align:right; color:#38bdf8; font-weight:700;'>{mode_lbl} | 🛡️ {bt.get('blocked', 0)}</td></tr>
-            <tr><td style='color:#94a3b8;'>Total Trades (W / L)</td><td style='text-align:right; color:#f8fafc; font-weight:700;'>{bt.get('tot_trades', 0)} ({bt.get('wins', 0)}W / {bt.get('losses', 0)}L)</td></tr>
-            <tr><td style='color:#94a3b8;'>Win Rate %</td><td style='text-align:right; color:{wr_col}; font-weight:800;'>{wr_val:.1f}%{f" | 🎯 TP2: {bt.get('tp2_hits', 0)}" if cfg["use_tpsl_engine"] else ""}</td></tr>
-            <tr><td style='color:#94a3b8;'>Gross Points Won</td><td style='text-align:right; color:#4ade80; font-weight:700;'>+{bt.get('gross_profit', 0):.1f} pts</td></tr>
-            <tr><td style='color:#94a3b8;'>Gross Points Lost</td><td style='text-align:right; color:#f87171; font-weight:700;'>-{bt.get('gross_loss', 0):.1f} pts</td></tr>
-            <tr><td style='color:#94a3b8;'>Brokerage / Fees</td><td style='text-align:right; color:#fda4af;'>-{bt.get('total_brok', 0):.1f} pts ({bt.get('tot_trades', 0)} Trds)</td></tr>
-            <tr><td style='color:#f8fafc;'>NET PROFIT (Pts)</td><td style='text-align:right; color:{net_col};'>{net_p:+.1f} pts {'🟢' if net_p >= 0 else '🔴'}</td></tr>
-        </table>
-        """
+        bt_table_html = (
+            "<table class='bt-table'>"
+            f"<tr><td style='color:#94a3b8;'>RENKO ST + KAMA ({tf_lbl})</td><td style='text-align:right; font-weight:900; color:{conf_status_col};'>{conf_status_txt}</td></tr>"
+            f"<tr><td style='color:#94a3b8;'>1 Brick | KAMA ER</td><td style='text-align:right; color:{er_col}; font-weight:700;'>{box_sz:.1f} pts | ER: {rk.get('er', 0):.2f}</td></tr>"
+            f"<tr><td style='color:#94a3b8;'>Mode | Blocked</td><td style='text-align:right; color:#38bdf8; font-weight:700;'>{mode_lbl} | 🛡️ {blk_v}</td></tr>"
+            f"<tr><td style='color:#94a3b8;'>Total Trades (W / L)</td><td style='text-align:right; color:#f8fafc; font-weight:700;'>{tot_trds} ({wins_v}W / {losses_v}L)</td></tr>"
+            f"<tr><td style='color:#94a3b8;'>Win Rate %</td><td style='text-align:right; color:{wr_col}; font-weight:800;'>{wr_val:.1f}%{tp2_suffix}</td></tr>"
+            f"<tr><td style='color:#94a3b8;'>Gross Points Won</td><td style='text-align:right; color:#4ade80; font-weight:700;'>+{gp_v:.1f} pts</td></tr>"
+            f"<tr><td style='color:#94a3b8;'>Gross Points Lost</td><td style='text-align:right; color:#f87171; font-weight:700;'>-{gl_v:.1f} pts</td></tr>"
+            f"<tr><td style='color:#94a3b8;'>Brokerage / Fees</td><td style='text-align:right; color:#fda4af;'>-{brk_v:.1f} pts ({tot_trds} Trds)</td></tr>"
+            f"<tr><td style='color:#f8fafc;'>NET PROFIT (Pts)</td><td style='text-align:right; color:{net_col};'>{net_p:+.1f} pts {net_dot}</td></tr>"
+            "</table>"
+        )
 
-        left_body = f"""
-        <div class='lock-banner {banner_cls}'>
-            <div>
-                <div style='font-size:18px; font-weight:900;'>{banner_title}</div>
-                <div style='font-size:12.5px; margin-top:3px; opacity:0.95;'>{banner_sub}</div>
-            </div>
-            <div style='text-align:right; min-width:155px;'>
-                <div style='font-size:11px; text-transform:uppercase; opacity:0.85;'>{right_stat_label}</div>
-                <div style='font-size:23px; font-weight:900; color:{right_stat_col};'>{right_stat_val}</div>
-                <div style='font-size:11px; opacity:0.8;'>● {eng['last_update']}</div>
-            </div>
-        </div>
+        kama_now = rk.get("kama", 0.0)
+        macro_atr_now = rk.get("macro_atr", 0.0)
+        b_bot_now = rk.get("brick_bot", 0.0)
+        b_top_now = rk.get("brick_top", 0.0)
+        b_stk_now = rk.get("brick_streak", 1)
+        bars_cnt = rk.get("bars_loaded", 0)
+        cur_lot_sz = eng.get("current_lot_size", 1)
+        cur_lot_m = eng.get("current_lot_mult", 1)
+        max_lot_cfg = cfg["max_lot_mult"]
+        sig_m_txt = cfg["sig_mode"]
+        st_fac_cfg = cfg["st_factor"]
+        k_len_cfg = cfg["kama_len"]
+        lot_rsn_top = eng.get("last_lot_reason", "")
+        last_upd = eng["last_update"]
+        px_now = eng["px"]
+        hist_len = len(eng.get("signal_history", []))
 
-        <div class='chart-box'>
-            <div style='display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;'>
-                <span style='font-size:14px; font-weight:900; color:#38bdf8;'>
-                    📈 AI-RENKO SUPERTREND + KAMA [{tf_lbl}] (Box: ${box_sz:.1f} | ST: {cfg['st_factor']}x | KAMA: {cfg['kama_len']})
-                </span>
-                <span style='font-size:11.5px; color:#cbd5e1;'>
-                    <b style='color:#e2e8f0;'>━ Price</b> &nbsp;|&nbsp;
-                    <b style='color:#22d3ee;'>━ KAMA (${rk.get('kama',0):,.0f})</b> &nbsp;|&nbsp;
-                    <b style='color:{st_trend_col};'>━ Renko ST (${st_line_px:,.0f})</b>
-                </span>
-            </div>
-            {svg_chart_html}
-        </div>
+        left_body = (
+            f"<div class='lock-banner {banner_cls}'>"
+            f"<div><div style='font-size:18px; font-weight:900;'>{banner_title}</div>"
+            f"<div style='font-size:12.5px; margin-top:3px; opacity:0.95;'>{banner_sub}</div></div>"
+            f"<div style='text-align:right; min-width:155px;'>"
+            f"<div style='font-size:11px; text-transform:uppercase; opacity:0.85;'>{right_stat_label}</div>"
+            f"<div style='font-size:23px; font-weight:900; color:{right_stat_col};'>{right_stat_val}</div>"
+            f"<div style='font-size:11px; opacity:0.8;'>● {last_upd}</div></div></div>"
 
-        <div class='sub-grid'>
-            <div class='card-box'>
-                <div class='card-title'>
-                    <span>🧱 1. रैंकों एवं KAMA कन्फर्मेशन</span>
-                    <span style='color:{conf_status_col};'>{conf_status_txt}</span>
-                </div>
-                <div class='stat-row'><span>बॉक्स साइज ({'Auto Daily ATR-5' if cfg['use_auto_box'] else 'Manual'}):</span><b style='color:#facc15;'>${box_sz:.1f} (Daily ATR: ${rk.get('macro_atr',0):.0f})</b></div>
-                <div class='stat-row'><span>ब्रिक बॉक्स (Bot – Top | Streak):</span><b>${rk.get('brick_bot',0):,.1f} – ${rk.get('brick_top',0):,.1f} (#{rk.get('brick_streak',1)})</b></div>
-                <div class='stat-row'><span>KAMA ({cfg['kama_len']}) & ER:</span><b style='color:#22d3ee;'>${rk.get('kama',0):,.1f} | ER: {rk.get('er',0):.2f}</b></div>
-                <div class='stat-row' style='border:none;'><span>SuperTrend लाइन (ST):</span><b style='color:{st_trend_col};'>${st_line_px:,.1f} ({st_dist_pts:.0f}p दूर)</b></div>
-            </div>
+            f"<div class='chart-box'>"
+            f"<div style='display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;'>"
+            f"<span style='font-size:14px; font-weight:900; color:#38bdf8;'>📈 AI-RENKO SUPERTREND + KAMA [{tf_lbl}] (Box: ${box_sz:.1f} | ST: {st_fac_cfg}x | KAMA: {k_len_cfg})</span>"
+            f"<span style='font-size:11.5px; color:#cbd5e1;'><b style='color:#e2e8f0;'>━ Price</b> &nbsp;|&nbsp; <b style='color:#22d3ee;'>━ KAMA (${kama_now:,.0f})</b> &nbsp;|&nbsp; <b style='color:{st_trend_col};'>━ Renko ST (${st_line_px:,.0f})</b></span>"
+            f"</div>{svg_chart_html}</div>"
 
-            <div class='card-box'>
-                <div class='card-title'>
-                    <span>🧠 2. लॉट ब्रेन एवं बैकटेस्ट स्कोप</span>
-                    <span style='color:#facc15;'>Lot: {eng.get('current_lot_size',1)}L ({eng.get('current_lot_mult',1)}x / Max {cfg['max_lot_mult']}x)</span>
-                </div>
-                <div class='stat-row'><span>कैंडल्स एनालाइज़ की गईं ({tf_lbl}):</span><b>{rk.get('bars_loaded',0)} कन्फर्म्ड बार्स</b></div>
-                <div class='stat-row'><span>एंट्री मोड:</span><b style='color:#38bdf8;'>{cfg['sig_mode']}</b></div>
-                <div class='stat-row'><span>पेंडिंग लॉस डेफिसिट:</span><b style='color:{"#f87171" if eng.get("deficit_pts",0)>0 else "#4ade80"};'>{-eng.get('deficit_pts',0.0):+.1f} Pts (Streak #{eng.get('loss_streak',0)})</b></div>
-                <div style='font-size:11.8px; color:#e9d5ff; margin-top:5px;'>🧠 {eng.get('last_lot_reason','')}</div>
-            </div>
-        </div>
-        """
+            f"<div class='sub-grid'>"
+            f"<div class='card-box'>"
+            f"<div class='card-title'><span>🧱 1. रैंकों एवं KAMA कन्फर्मेशन</span><span style='color:{conf_status_col};'>{conf_status_txt}</span></div>"
+            f"<div class='stat-row'><span>बॉक्स साइज ({box_mode_lbl}):</span><b style='color:#facc15;'>${box_sz:.1f} (Daily ATR: ${macro_atr_now:.0f})</b></div>"
+            f"<div class='stat-row'><span>ब्रिक बॉक्स (Bot – Top | Streak):</span><b>${b_bot_now:,.1f} – ${b_top_now:,.1f} (#{b_stk_now})</b></div>"
+            f"<div class='stat-row'><span>KAMA ({k_len_cfg}) & ER:</span><b style='color:#22d3ee;'>${kama_now:,.1f} | ER: {rk.get('er', 0):.2f}</b></div>"
+            f"<div class='stat-row' style='border:none;'><span>SuperTrend लाइन (ST):</span><b style='color:{st_trend_col};'>${st_line_px:,.1f} ({st_dist_pts:.0f}p दूर)</b></div>"
+            f"</div>"
 
-        dashboard_slot.markdown(clean_html(f"""
-        <div>
-            <div class='top-bar'>
-                <div>
-                    <div style='font-size:19px; font-weight:900; color:#38bdf8;'>⚡ PRO QUANT V28.0 — AI-RENKO SUPERTREND + KAMA [{tf_lbl}]</div>
-                    <div style='font-size:12.5px; color:#94a3b8; margin-top:2px;'>
-                        🧱 Box: <b style='color:#facc15;'>${box_sz:.1f}</b> |
-                        📊 Mode: <b>{mode_lbl}</b> |
-                        🎯 Win Rate: <b style='color:{wr_col};'>{wr_val:.1f}% ({bt.get('wins',0)}W/{bt.get('losses',0)}L)</b> |
-                        💰 Net Profit: <b style='color:{net_col};'>{net_p:+.1f} Pts</b>
-                    </div>
-                </div>
-                <div style='text-align:right;'>
-                    <div style='font-size:21px; font-weight:900; color:#f8fafc;'>BTC: ${eng['px']:,.1f}</div>
-                    <div style='color:#4ade80; font-size:12px; font-weight:bold;'>● {eng['last_update']}</div>
-                </div>
-            </div>
+            f"<div class='card-box'>"
+            f"<div class='card-title'><span>🧠 2. लॉट ब्रेन एवं बैकटेस्ट स्कोप</span><span style='color:#facc15;'>Lot: {cur_lot_sz}L ({cur_lot_m}x / Max {max_lot_cfg}x)</span></div>"
+            f"<div class='stat-row'><span>कैंडल्स एनालाइज़ की गईं ({tf_lbl}):</span><b>{bars_cnt} कन्फर्म्ड बार्स</b></div>"
+            f"<div class='stat-row'><span>एंट्री मोड:</span><b style='color:#38bdf8;'>{sig_m_txt}</b></div>"
+            f"<div class='stat-row'><span>पेंडिंग लॉस डेफिसिट:</span><b style='color:{def_col};'>{-def_val:+.1f} Pts (Streak #{l_stk})</b></div>"
+            f"<div style='font-size:11.8px; color:#e9d5ff; margin-top:5px;'>🧠 {lot_rsn_top}</div>"
+            f"</div></div>"
+        )
 
-            <div class='main-grid'>
-                <div>
-                    {left_body}
-                    <div class='history-panel'>
-                        <div style='font-size:14px; font-weight:900; color:#4ade80; margin-bottom:8px; border-bottom:1px solid #334155; padding-bottom:6px; display:flex; justify-content:space-between; flex-wrap:wrap;'>
-                            <span>📜 AI-Renko ST + KAMA ट्रेड हिस्ट्री [{tf_lbl}] (पिछले {len(eng.get('signal_history',[]))} ट्रेड)</span>
-                            <span style='color:{net_col};'>Net: {net_p:+.1f} Pts ({bt.get('wins',0)}W / {bt.get('losses',0)}L)</span>
-                        </div>
-                        {hist_cards}
-                    </div>
-                </div>
+        full_html = (
+            "<div>"
+            "<div class='top-bar'>"
+            "<div>"
+            f"<div style='font-size:19px; font-weight:900; color:#38bdf8;'>⚡ PRO QUANT V28.1 — AI-RENKO SUPERTREND + KAMA [{tf_lbl}]</div>"
+            f"<div style='font-size:12.5px; color:#94a3b8; margin-top:2px;'>🧱 Box: <b style='color:#facc15;'>${box_sz:.1f}</b> | 📊 Mode: <b>{mode_lbl}</b> | 🎯 Win Rate: <b style='color:{wr_col};'>{wr_val:.1f}% ({wins_v}W/{losses_v}L)</b> | 💰 Net Profit: <b style='color:{net_col};'>{net_p:+.1f} Pts</b></div>"
+            "</div>"
+            "<div style='text-align:right;'>"
+            f"<div style='font-size:21px; font-weight:900; color:#f8fafc;'>BTC: ${px_now:,.1f}</div>"
+            f"<div style='color:#4ade80; font-size:12px; font-weight:bold;'>● {last_upd}</div>"
+            "</div></div>"
 
-                <div class='bt-panel'>
-                    <div style='font-size:14.5px; font-weight:900; color:#facc15; margin-bottom:10px; border-bottom:1px solid #334155; padding-bottom:6px;'>
-                        📊 बैकटेस्ट रिपोर्ट (Pine Script Table Parity)
-                    </div>
-                    {bt_table_html}
-                    <div class='item-card ic-ai' style='margin-top:12px;'>
-                        <b>⚙️ एडवांस सेटिंग्स टिप:</b><br>
-                        <span style='color:#cbd5e1;'>बाईं ओर ऊपर <b>&gt;</b> आइकन खोलकर आप <b>Auto/Manual Box, Divisor (10/15/20), ST Factor (3.0), Gaussian, KAMA ER, TP1/TP2/SL Bricks</b> और <b>AI Max Lot</b> लाइव बदल सकते हैं।</span>
-                    </div>
-                </div>
-            </div>
-        </div>
-        """), unsafe_allow_html=True)
+            "<div class='main-grid'>"
+            "<div>" + left_body +
+            "<div class='history-panel'>"
+            "<div style='font-size:14px; font-weight:900; color:#4ade80; margin-bottom:8px; border-bottom:1px solid #334155; padding-bottom:6px; display:flex; justify-content:space-between; flex-wrap:wrap;'>"
+            f"<span>📜 AI-Renko ST + KAMA ट्रेड हिस्ट्री [{tf_lbl}] (पिछले {hist_len} ट्रेड)</span>"
+            f"<span style='color:{net_col};'>Net: {net_p:+.1f} Pts ({wins_v}W / {losses_v}L)</span>"
+            "</div>" + hist_cards + "</div>"
+            "</div>"
 
+            "<div class='bt-panel'>"
+            "<div style='font-size:14.5px; font-weight:900; color:#facc15; margin-bottom:10px; border-bottom:1px solid #334155; padding-bottom:6px;'>📊 बैकटेस्ट रिपोर्ट (Pine Script Table Parity)</div>"
+            + bt_table_html +
+            "<div class='item-card ic-ai' style='margin-top:12px;'>"
+            "<b>⚙️ एडवांस सेटिंग्स टिप:</b><br>"
+            "<span style='color:#cbd5e1;'>बाईं ओर ऊपर <b>&gt;</b> आइकन खोलकर आप Auto/Manual Box, Divisor (10/15/20), ST Factor (3.0), Gaussian, KAMA ER, TP1/TP2/SL Bricks और AI Max Lot लाइव बदल सकते हैं।</span>"
+            "</div></div></div></div>"
+        )
+        st.markdown(clean_html(full_html), unsafe_allow_html=True)
     else:
-        err_msg = f" ({eng['last_err']})" if eng.get("last_err") else ""
-        dashboard_slot.warning(f"⏳ V28.0 (AI-Renko Supertrend + KAMA [{eng['cfg']['timeframe']}]) डेटा लोड हो रहा है... कृपया 2 सेकंड प्रतीक्षा करें।{err_msg}")
+        err_msg = (" (" + str(eng["last_err"]) + ")") if eng.get("last_err") else ""
+        tf_wait = eng["cfg"].get("timeframe", "5m")
+        st.warning(f"⏳ V28.1 (AI-Renko Supertrend + KAMA [{tf_wait}]) डेटा लोड हो रहा है... कृपया 2–3 सेकंड प्रतीक्षा करें।{err_msg}")
 
-    time.sleep(1.5)
+if hasattr(st, "fragment"):
+    @st.fragment(run_every=2)
+    def _live_frag():
+        render_live_dashboard()
+    _live_frag()
+else:
+    render_live_dashboard()
+    time.sleep(2.0)
+    st.rerun()
