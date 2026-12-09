@@ -15,7 +15,7 @@ import hashlib
 from datetime import datetime, timedelta
 
 st.set_page_config(
-    page_title="Pro Quant V28.1 - AI-Renko Supertrend + KAMA + Multi-TF",
+    page_title="Pro Quant V28.2 - Institutional Algo Desk",
     layout="wide",
     initial_sidebar_state="collapsed"
 )
@@ -25,47 +25,84 @@ def clean_html(raw_html: str) -> str:
 
 st.markdown(clean_html("""
 <style>
-.stApp { background-color: #090d16; color: #f8fafc; font-family: 'Inter', sans-serif; }
-.block-container { padding-top: 3.2rem !important; padding-bottom: 1.5rem !important; max-width: 98% !important; }
+* { box-sizing: border-box; }
+html, body, .stApp { background-color: #090d16; color: #f8fafc; font-family: 'Inter', sans-serif; overflow-x: hidden !important; max-width: 100vw !important; }
+.block-container { padding-top: 3.0rem !important; padding-bottom: 1.5rem !important; max-width: 98% !important; }
 [data-stale="true"], .element-container, .stMarkdown, [data-testid="stAppViewBlockContainer"] * {
     opacity: 1 !important;
     transition: none !important;
     animation: none !important;
     filter: none !important;
 }
-.top-bar { background: #111827; border: 1px solid #1f2937; border-bottom: 2px solid #38bdf8; padding: 12px 16px; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-.ip-badge-box { background: #0f172a; border: 1px solid #facc15; border-left: 4px solid #facc15; padding: 6px 12px; border-radius: 8px; display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: #f8fafc; width: 100%; }
-.ai-badge-box { background: #1e1b4b; border: 1px solid #c084fc; border-left: 4px solid #4ade80; padding: 6px 12px; border-radius: 8px; display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: #f8fafc; width: 100%; }
-.delta-badge-box { background: #0f172a; border: 1px solid #38bdf8; border-left: 4px solid #22c55e; padding: 6px 12px; border-radius: 8px; display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: #f8fafc; width: 100%; }
-.main-grid { display: grid; grid-template-columns: 1.65fr 1fr; gap: 14px; align-items: start; }
-@media (max-width: 1000px) { .main-grid { grid-template-columns: 1fr; } }
-.lock-banner { padding: 14px 16px; border-radius: 10px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+.desk-spacer { height: 26px; }
+.status-strip { display: grid; grid-template-columns: 1fr 1fr 1.25fr; gap: 8px; margin-bottom: 10px; width: 100%; }
+.ip-badge-box { background: #0f172a; border: 1px solid #facc15; border-left: 4px solid #facc15; padding: 7px 10px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12.2px; color: #f8fafc; width: 100%; word-break: break-word; overflow-wrap: anywhere; }
+.ai-badge-box { background: #1e1b4b; border: 1px solid #c084fc; border-left: 4px solid #4ade80; padding: 7px 10px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12.2px; color: #f8fafc; width: 100%; word-break: break-word; overflow-wrap: anywhere; }
+.delta-badge-box { background: #0f172a; border: 1px solid #38bdf8; border-left: 4px solid #22c55e; padding: 7px 10px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12.2px; color: #f8fafc; width: 100%; word-break: break-word; overflow-wrap: anywhere; }
+.top-bar { background: #111827; border: 1px solid #1f2937; border-bottom: 2px solid #38bdf8; padding: 12px 14px; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; width: 100%; }
+.top-title { font-size: 18px; font-weight: 900; color: #38bdf8; line-height: 1.25; }
+.top-sub { font-size: 12.2px; color: #94a3b8; margin-top: 3px; line-height: 1.45; }
+.top-price-box { text-align: right; }
+.top-price { font-size: 20px; font-weight: 900; color: #f8fafc; }
+.main-grid { display: grid; grid-template-columns: 1.65fr 1fr; gap: 14px; align-items: start; width: 100%; }
+.lock-banner { padding: 13px 15px; border-radius: 10px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; width: 100%; }
 .lock-buy { background: #052e16; border: 2px solid #22c55e; color: #4ade80; }
 .lock-sell { background: #450a0a; border: 2px solid #ef4444; color: #f87171; }
 .lock-wait { background: #1e293b; border: 2px dashed #64748b; color: #cbd5e1; }
-.sub-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
-@media (max-width: 768px) { .sub-grid { grid-template-columns: 1fr; } }
-.card-box { background: #111827; border: 1px solid #334155; border-radius: 10px; padding: 13px 15px; }
-.card-title { font-size: 12.5px; font-weight: 800; color: #38bdf8; text-transform: uppercase; margin-bottom: 8px; border-bottom: 1px solid #1f2937; padding-bottom: 5px; display: flex; justify-content: space-between; }
-.stat-row { display: flex; justify-content: space-between; font-size: 13px; padding: 5px 0; border-bottom: 1px dashed #1f2937; }
-.chart-box { background: #0c1220; border: 1px solid #334155; border-top: 3px solid #38bdf8; border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
-.history-panel { background: #111827; border: 1px solid #334155; border-top: 3px solid #22c55e; border-radius: 10px; padding: 12px 14px; height: 370px; overflow-y: auto; }
-.bt-panel { background: #111827; border: 1px solid #334155; border-top: 3px solid #facc15; border-radius: 10px; padding: 12px 14px; height: auto; }
-.item-card { background: #090d16; border: 1px solid #1f2937; padding: 10px 12px; border-radius: 7px; margin-bottom: 8px; font-size: 12.5px; line-height: 1.5; }
+.banner-title { font-size: 17px; font-weight: 900; line-height: 1.3; }
+.banner-sub { font-size: 12.3px; margin-top: 4px; opacity: 0.95; line-height: 1.45; }
+.banner-right { text-align: right; min-width: 145px; }
+.banner-pnl { font-size: 22px; font-weight: 900; }
+.sub-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; width: 100%; }
+.card-box { background: #111827; border: 1px solid #334155; border-radius: 10px; padding: 12px 14px; width: 100%; }
+.card-title { font-size: 12.2px; font-weight: 800; color: #38bdf8; text-transform: uppercase; margin-bottom: 8px; border-bottom: 1px solid #1f2937; padding-bottom: 5px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px; }
+.stat-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 12.6px; padding: 5px 0; border-bottom: 1px dashed #1f2937; }
+.chart-box { background: #0c1220; border: 1px solid #334155; border-top: 3px solid #38bdf8; border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; width: 100%; overflow: hidden; }
+.history-panel { background: #111827; border: 1px solid #334155; border-top: 3px solid #22c55e; border-radius: 10px; padding: 12px 14px; max-height: 410px; overflow-y: auto; width: 100%; }
+.bt-panel { background: #111827; border: 1px solid #334155; border-top: 3px solid #facc15; border-radius: 10px; padding: 12px 14px; height: auto; width: 100%; }
+.item-card { background: #090d16; border: 1px solid #1f2937; padding: 10px 12px; border-radius: 7px; margin-bottom: 8px; font-size: 12.2px; line-height: 1.48; word-break: break-word; }
+.hist-card-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.hist-pnl-col { text-align: right; min-width: 112px; flex-shrink: 0; }
 .ic-bull { border-left: 4px solid #22c55e; }
 .ic-bear { border-left: 4px solid #ef4444; }
 .ic-warn { border-left: 4px solid #facc15; }
 .ic-ai { border-left: 4px solid #c084fc; }
-.bt-table { width: 100%; border-collapse: collapse; font-size: 12.8px; }
-.bt-table td { padding: 7px 9px; border-bottom: 1px solid #1f2937; }
-.bt-table tr:last-child td { border-bottom: none; background: #090d16; font-weight: 900; font-size: 13.5px; }
+.bt-table { width: 100%; border-collapse: collapse; font-size: 12.6px; }
+.bt-table td { padding: 7px 6px; border-bottom: 1px solid #1f2937; }
+.bt-table tr:last-child td { border-bottom: none; background: #090d16; font-weight: 900; font-size: 13.4px; }
 div.stButton > button { background-color: #1e293b !important; color: #f8fafc !important; border: 1px solid #38bdf8 !important; border-radius: 7px !important; font-weight: 700 !important; width: 100%; }
 div.stButton > button:hover { background-color: #38bdf8 !important; color: #090d16 !important; }
+
+@media (max-width: 1000px) {
+    .main-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 768px) {
+    .block-container { padding-top: 2.6rem !important; padding-left: 0.65rem !important; padding-right: 0.65rem !important; max-width: 100% !important; }
+    .desk-spacer { display: none !important; }
+    .status-strip { grid-template-columns: 1fr !important; gap: 6px; }
+    .sub-grid { grid-template-columns: 1fr !important; gap: 10px; }
+    .top-bar { flex-direction: column; align-items: flex-start; padding: 10px 12px; }
+    .top-title { font-size: 15.5px; }
+    .top-sub { font-size: 11.8px; }
+    .top-price-box { text-align: left; width: 100%; display: flex; justify-content: space-between; align-items: center; border-top: 1px dashed #1f2937; padding-top: 6px; margin-top: 2px; }
+    .top-price { font-size: 18px; }
+    .lock-banner { flex-direction: column; align-items: flex-start; padding: 11px 12px; gap: 8px; }
+    .banner-title { font-size: 15px; }
+    .banner-sub { font-size: 11.8px; }
+    .banner-right { text-align: left; width: 100%; min-width: 0; display: flex; justify-content: space-between; align-items: baseline; border-top: 1px dashed rgba(255,255,255,0.18); padding-top: 6px; }
+    .banner-pnl { font-size: 19px; }
+    .hist-card-row { flex-direction: column; gap: 6px; }
+    .hist-pnl-col { text-align: left; width: 100%; min-width: 0; display: flex; justify-content: space-between; align-items: center; border-top: 1px dashed #1f2937; padding-top: 6px; }
+    .chart-box { padding: 8px 8px; }
+    .history-panel { padding: 10px 10px; max-height: 460px; }
+    .bt-panel { padding: 10px 11px; }
+    .bt-table { font-size: 12px; }
+}
 </style>
 """), unsafe_allow_html=True)
 
 # ============================================================================
-# CONSTANTS & CONFIG
+# CONSTANTS & CONFIG (ALL INTERNAL LOGIC 100% UNCHANGED)
 # ============================================================================
 HARDCODED_DELTA_API_KEY = "7KBIKEhD3yjFWO7tmW6golXOrbnAQW"
 HARDCODED_DELTA_API_SECRET = "SVGs8vtF6CpNqT0ldyLGgPskGoo7w3QJ24v2ytJqB1CWn2xZIS0U7iBcNFDb"
@@ -78,6 +115,9 @@ DELTA_TESTNET_CANDIDATES = [
 TF_OPTIONS = ["1m", "3m", "5m", "15m", "30m", "1h", "4h"]
 TF_MINUTES_MAP = {"1m": 1, "3m": 3, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "4h": 240}
 HYPERLIQUID_URL = "https://api.hyperliquid.xyz/info"
+
+MODE_LABELS = ["Alpha Core + Momentum", "Alpha Core (Clean)"]
+SRC_LABELS = ["Adaptive Price", "Candle Close"]
 
 delta_order_lock = threading.Lock()
 
@@ -131,7 +171,7 @@ def _delta_signed_headers(api_key: str, api_secret: str, method: str, path: str,
         "signature": sig,
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "pro-quant-v28-1-kama-bot"
+        "User-Agent": "pro-quant-v28-2-desk"
     }
 
 def _get_live_delta_btc_position_size(base_url: str, prod_id: int, api_key: str, api_secret: str):
@@ -192,9 +232,9 @@ def auto_verify_delta_demo_wallet(eng: dict):
                 eng["delta_last_status"] = "🟢 " + env_label + " OK (Bal: $" + format(usdt_bal, ",.1f") + pos_txt + ")"
                 return
             else:
-                last_err = "🔴 " + env_label + " (" + str(r.status_code) + "): " + r.text[:55]
+                last_err = "🔴 " + env_label + " (" + str(r.status_code) + "): " + r.text[:48]
         except Exception as e:
-            last_err = "🔴 " + env_label + " Err: " + str(e)[:45]
+            last_err = "🔴 " + env_label + " Err: " + str(e)[:40]
     eng["delta_last_status"] = last_err
 
 def execute_delta_entry_and_exit(eng: dict, action_kind: str, direction: str, target_lot: int, close_prev_lot: int = 0, note: str = ""):
@@ -252,7 +292,7 @@ def execute_delta_entry_and_exit(eng: dict, action_kind: str, direction: str, ta
                 pos_str = ("Pos:" + format(actual_pos, "+d")) if actual_pos is not None else ("Req:" + str(req_size))
                 eng["delta_last_status"] = "🟢 " + open_side.upper() + " " + str(req_size) + "L (" + pos_str + ") [#" + ord_id + "] @ " + ist_now
             else:
-                eng["delta_last_status"] = "🔴 Delta (" + str(res_o.status_code) + "): " + res_o.text[:60]
+                eng["delta_last_status"] = "🔴 Delta (" + str(res_o.status_code) + "): " + res_o.text[:50]
 
     threading.Thread(target=_run_serialized, daemon=True).start()
 
@@ -334,7 +374,7 @@ def parse_ai_json_safely(raw_text: str):
     return None
 
 # ============================================================================
-# AI LOT SIZING ENGINE
+# AI LOT SIZING ENGINE (LOGIC IDENTICAL, STEALTH LABELS ONLY)
 # ============================================================================
 def quant_lot_sizer(new_dir: str, loss_streak: int, deficit_pts: float, er_val: float, box_size: float, max_mult: int) -> tuple:
     if max_mult <= 1 or deficit_pts <= 0.0:
@@ -346,7 +386,7 @@ def quant_lot_sizer(new_dir: str, loss_streak: int, deficit_pts: float, er_val: 
     msg = (
         "⚡ AI रिकवरी लॉट (" + str(final_m) + "x / Max " + str(max_mult) + "x): "
         "पेंडिंग लॉस (-" + format(deficit_pts, ".0f") + "p, Streak #" + str(loss_streak) + ") "
-        "और KAMA ER (" + format(er_val, ".2f") + ") के अनुसार क्वांटिटी सेट की गई।"
+        "और सिग्नल इंडेक्स (" + format(er_val, ".2f") + ") के अनुसार क्वांटिटी सेट की गई।"
     )
     return final_m, msg
 
@@ -367,11 +407,12 @@ def decide_lot_multiplier_with_ai(eng: dict, new_dir: str, loss_streak: int, def
     tf_now = cfg.get("timeframe", "5m")
     stk_now = rk.get("brick_streak", 1)
     prompt = (
-        "You are the Risk & Lot-Sizing Brain for an automated BTCUSDT AI-Renko Supertrend + KAMA trading bot.\n"
+        "You are the Risk & Lot-Sizing Brain for an automated BTCUSDT quantitative trading bot.\n"
         "A confirmed " + new_dir + " signal has triggered on timeframe " + tf_now + ".\n"
         "Decide lot_multiplier between 1 and " + str(max_mult) + " (inclusive) to recover past losses cleanly:\n"
         "- Pending Unrecovered Deficit: -" + format(deficit_pts, ".1f") + " pts (Loss Streak: " + str(loss_streak) + ")\n"
-        "- Current Renko Brick Size: " + format(box_size, ".1f") + " pts | KAMA ER: " + format(er_val, ".2f") + " | Brick Streak: #" + str(stk_now) + "\n"
+        "- Unit Scale: " + format(box_size, ".1f") + " pts | Signal Index: " + format(er_val, ".2f") + " | Sequence: #" + str(stk_now) + "\n"
+        "Do NOT mention indicator names in sizing_reason.\n"
         'Return ONLY JSON: {"lot_multiplier": int, "sizing_reason": "Short 1-line Hindi explanation"}'
     )
     payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.15, "maxOutputTokens": 180}}
@@ -392,7 +433,7 @@ def decide_lot_multiplier_with_ai(eng: dict, new_dir: str, loss_streak: int, def
     return quant_lot_sizer(new_dir, loss_streak, deficit_pts, er_val, box_size, max_mult)
 
 # ============================================================================
-# HYPERLIQUID DATA + EXACT PINE SCRIPT ENGINE (AI-RENKO SUPERTREND + KAMA)
+# HYPERLIQUID DATA + CORE QUANT ENGINE (MATHEMATICAL LOGIC 100% UNTOUCHED)
 # ============================================================================
 def fetch_live_btc_price():
     try:
@@ -469,11 +510,11 @@ def fetch_renko_kama_engine(cfg: dict):
             timeout=6.0
         )
         if r_tf.status_code != 200:
-            return {"error": "Hyperliquid HTTP " + str(r_tf.status_code)}
+            return {"error": "Data Feed HTTP " + str(r_tf.status_code)}
 
         raw_bars = r_tf.json()
         if not isinstance(raw_bars, list) or len(raw_bars) < 35:
-            return {"error": "पर्याप्त कैंडल्स नहीं मिलीं (" + tf + ")"}
+            return {"error": "पर्याप्त डेटा नहीं मिला (" + tf + ")"}
 
         closed_bars = raw_bars[:-1]
         opens = [float(b["o"]) for b in closed_bars]
@@ -695,7 +736,7 @@ def fetch_renko_kama_engine(cfg: dict):
             if st_flip_buy or st_flip_sell:
                 brick_streak = 1
 
-            k_src = r_close if kama_src_type == "Renko Brick (rClose)" else c_bar
+            k_src = r_close if kama_src_type == SRC_LABELS[0] else c_bar
             ksrc_hist.append(k_src)
 
             prev_k_len = ksrc_hist[i - kama_len] if i >= kama_len else k_src
@@ -738,7 +779,7 @@ def fetch_renko_kama_engine(cfg: dict):
             trig_flip_buy = pending_flip_buy and st_trend == 1 and kama_bull and (c_bar > o_bar)
             trig_flip_sell = pending_flip_sell and st_trend == -1 and kama_bear and (c_bar < o_bar)
 
-            allow_step = (sig_mode == "ST Flip + Brick Step + KAMA")
+            allow_step = (sig_mode == MODE_LABELS[0])
             streak_ok = (not use_streak_flt) or (brick_streak <= max_brick_streak)
             trig_step_buy = allow_step and (not trig_flip_buy) and st_trend == 1 and brick_step_up and kama_bull and (c_bar > o_bar) and streak_ok
             trig_step_sell = allow_step and (not trig_flip_sell) and st_trend == -1 and brick_step_dn and kama_bear and (c_bar < o_bar) and streak_ok
@@ -784,7 +825,7 @@ def fetch_renko_kama_engine(cfg: dict):
                             prev_tr["live_pts"] = round(pnl_pts, 1)
                             prev_tr["weighted_pts"] = round(pnl_pts * prev_tr["lot_mult"], 1)
                             prev_tr["close_time"] = b_ist_full
-                            prev_tr["status"] = "FLIPPED TO " + sig_dir + " @ $" + format(c_bar, ",.1f") + " (" + b_ist_short + ")"
+                            prev_tr["status"] = "REVERSED TO " + sig_dir + " @ $" + format(c_bar, ",.1f") + " (" + b_ist_short + ")"
                             prev_tr["exit_reason"] = "विपरीत " + sig_dir + " सिग्नल पर $" + format(c_bar, ",.1f") + " पर बंद (" + format(pnl_pts, "+.1f") + "p)"
                             _update_deficit(pnl_pts, prev_tr["lot_mult"])
 
@@ -796,7 +837,7 @@ def fetch_renko_kama_engine(cfg: dict):
                         last_sig_dir = sig_dir
                         last_sig_price = c_bar
                         last_sig_time_str = b_ist_full
-                        last_sig_kind = "ST FLIP + KAMA"
+                        last_sig_kind = "CORE SIGNAL"
 
                         trade_records.append({
                             "open_ts": t_ms / 1000.0,
@@ -804,7 +845,7 @@ def fetch_renko_kama_engine(cfg: dict):
                             "open_time": b_ist_full,
                             "close_time": "",
                             "type": sig_dir,
-                            "sig_kind": "ST FLIP + KAMA",
+                            "sig_kind": "CORE SIGNAL",
                             "entry": round(c_bar, 1),
                             "tp1": 0.0, "tp2": 0.0, "sl": round(st_line, 1), "hard_sl": 0.0,
                             "tp1_hit": False, "tp2_hit": False,
@@ -813,9 +854,9 @@ def fetch_renko_kama_engine(cfg: dict):
                             "lot_size": base_lot_int * l_mult,
                             "lot_reason": l_rsn,
                             "live_pts": 0.0, "weighted_pts": 0.0, "peak_pts": 0.0,
-                            "status": "ACTIVE (FLIP-TO-FLIP)",
-                            "entry_reason": "🔥 ST Flip + KAMA " + sig_dir + " (Box: $" + format(box_size, ".0f") + " | ER: " + format(er, ".2f") + ")",
-                            "exit_reason": "चालू है — विपरीत सिग्नल आने पर बंद होगा (ST: $" + format(st_line, ",.1f") + ")"
+                            "status": "ACTIVE (SIGNAL MODE)",
+                            "entry_reason": "🔥 CORE SIGNAL " + sig_dir + " (Unit: $" + format(box_size, ".0f") + " | Idx: " + format(er, ".2f") + ")",
+                            "exit_reason": "चालू है — विपरीत सिग्नल आने पर बंद होगा (Base: $" + format(st_line, ",.1f") + ")"
                         })
             else:
                 if trade_dir != 0 and i > entry_bar and trade_records and "ACTIVE" in trade_records[-1]["status"]:
@@ -901,7 +942,7 @@ def fetch_renko_kama_engine(cfg: dict):
                                 cur_tr["weighted_pts"] = round(-actual_loss * cur_tr["lot_mult"], 1)
                                 cur_tr["close_time"] = b_ist_full
                                 cur_tr["status"] = "❌ SL HIT @ $" + format(c_bar, ",.1f") + " (" + b_ist_short + ")"
-                                cur_tr["exit_reason"] = "❌ Anti-Wick/Renko SL हिट: -" + format(actual_loss, ".1f") + "p"
+                                cur_tr["exit_reason"] = "❌ स्मार्ट शील्ड SL हिट: -" + format(actual_loss, ".1f") + "p"
                                 _update_deficit(-actual_loss, cur_tr["lot_mult"])
                             else:
                                 cur_tr["live_pts"] = round(locked_tp1_pts, 1)
@@ -919,14 +960,14 @@ def fetch_renko_kama_engine(cfg: dict):
                         prev_tr["live_pts"] = round(locked_tp1_pts, 1)
                         prev_tr["weighted_pts"] = round(locked_tp1_pts * prev_tr["lot_mult"], 1)
                         prev_tr["close_time"] = b_ist_full
-                        prev_tr["status"] = "✅ TP1 BOOKED + FLIP (" + b_ist_short + ")"
+                        prev_tr["status"] = "✅ TP1 BOOKED + REVERSE (" + b_ist_short + ")"
                         _update_deficit(locked_tp1_pts, prev_tr["lot_mult"])
 
                     is_long = trig_flip_buy or trig_step_buy
                     algo_buy_trig = is_long
                     algo_sell_trig = not is_long
                     sig_dir = "BUY" if is_long else "SELL"
-                    s_kind = "ST FLIP + KAMA" if (trig_flip_buy or trig_flip_sell) else ("BRICK STEP #" + str(brick_streak) + " + KAMA")
+                    s_kind = "CORE SIGNAL" if (trig_flip_buy or trig_flip_sell) else ("MOMENTUM #" + str(brick_streak))
 
                     if is_long:
                         pending_flip_buy = False
@@ -979,7 +1020,7 @@ def fetch_renko_kama_engine(cfg: dict):
                         "lot_reason": l_rsn,
                         "live_pts": 0.0, "weighted_pts": 0.0, "peak_pts": 0.0,
                         "status": "ACTIVE (TP/SL + TRAIL)",
-                        "entry_reason": "🔥 " + s_kind + " " + sig_dir + " (Box: $" + format(box_size, ".0f") + " | ER: " + format(er, ".2f") + ")",
+                        "entry_reason": "🔥 " + s_kind + " " + sig_dir + " (Unit: $" + format(box_size, ".0f") + " | Idx: " + format(er, ".2f") + ")",
                         "exit_reason": "चालू है — TP1: $" + format(tp1_price, ",.1f") + " | TP2: $" + format(tp2_price, ",.1f") + " | SL: $" + format(stop_price, ",.1f")
                     })
 
@@ -1054,15 +1095,15 @@ def fetch_renko_kama_engine(cfg: dict):
         return {"error": str(e)}
 
 # ============================================================================
-# PURE SVG LIVE CHART
+# PURE SVG LIVE CHART (STEALTH LABELS — NO INDICATOR NAMES EXPOSED)
 # ============================================================================
-def build_renko_kama_svg_chart(rk: dict, live_px: float, active_tr: dict, use_tpsl: bool) -> str:
+def build_quant_svg_chart(rk: dict, live_px: float, active_tr: dict, use_tpsl: bool) -> str:
     pts = rk.get("chart_points", [])
     if len(pts) < 5:
-        return "<div style='text-align:center; color:#64748b; padding:60px;'>📊 लाइव चार्ट डेटा तैयार हो रहा है...</div>"
+        return "<div style='text-align:center; color:#64748b; padding:50px;'>📊 लाइव चार्ट डेटा तैयार हो रहा है...</div>"
 
-    w, h = 920, 330
-    pad_l, pad_r, pad_t, pad_b = 18, 90, 22, 28
+    w, h = 920, 345
+    pad_l, pad_r, pad_t, pad_b = 14, 92, 22, 28
     plot_w = w - pad_l - pad_r
     plot_h = h - pad_t - pad_b
 
@@ -1093,18 +1134,18 @@ def build_renko_kama_svg_chart(rk: dict, live_px: float, active_tr: dict, use_tp
         gy = pad_t + (i / 4.0) * plot_h
         gval = max_y - (i / 4.0) * span_y
         grid_parts.append(f"<line x1='{pad_l}' y1='{gy:.1f}' x2='{w - pad_r}' y2='{gy:.1f}' stroke='#1e293b' stroke-dasharray='3,3' stroke-width='1'/>")
-        grid_parts.append(f"<text x='{w - pad_r + 6}' y='{gy + 4:.1f}' fill='#94a3b8' font-size='10.5' font-family='monospace'>${gval:,.0f}</text>")
+        grid_parts.append(f"<text x='{w - pad_r + 6}' y='{gy + 4:.1f}' fill='#94a3b8' font-size='11' font-family='monospace'>${gval:,.0f}</text>")
 
     for idx_pos in [0, n // 3, (2 * n) // 3, n - 1]:
         if 0 <= idx_pos < n:
             tx = to_x(idx_pos, n)
             t_lbl = pts[idx_pos]["time"]
-            grid_parts.append(f"<text x='{tx:.1f}' y='{h - 6}' fill='#64748b' font-size='10' text-anchor='middle'>{t_lbl}</text>")
+            grid_parts.append(f"<text x='{tx:.1f}' y='{h - 6}' fill='#64748b' font-size='10.5' text-anchor='middle'>{t_lbl}</text>")
 
     price_coords = []
-    kama_parts = []
-    brick_parts = []
-    st_parts = []
+    flow_parts = []
+    step_parts = []
+    base_parts = []
     marker_parts = []
 
     for i, p in enumerate(pts):
@@ -1121,22 +1162,22 @@ def build_renko_kama_svg_chart(rk: dict, live_px: float, active_tr: dict, use_tp
             yk0 = to_y(pts[i - 1]["kama"])
             yr0 = to_y(pts[i - 1]["rclose"])
 
-            st_col = "#00c891" if p["trend"] == 1 else "#f03769"
+            base_col = "#00c891" if p["trend"] == 1 else "#f03769"
             if p["trend"] == pts[i - 1]["trend"]:
-                st_parts.append(f"<path d='M {x0:.1f} {yst0:.1f} L {x1:.1f} {yst0:.1f} L {x1:.1f} {yst:.1f}' stroke='{st_col}' stroke-width='2.6' fill='none'/>")
+                base_parts.append(f"<path d='M {x0:.1f} {yst0:.1f} L {x1:.1f} {yst0:.1f} L {x1:.1f} {yst:.1f}' stroke='{base_col}' stroke-width='2.6' fill='none'/>")
 
-            br_col = "#00c891" if p["bdir"] == 1 else "#f03769"
-            brick_parts.append(f"<path d='M {x0:.1f} {yr0:.1f} L {x1:.1f} {yr0:.1f} L {x1:.1f} {yr:.1f}' stroke='{br_col}' stroke-width='1.1' opacity='0.55' fill='none'/>")
+            st_col = "#00c891" if p["bdir"] == 1 else "#f03769"
+            step_parts.append(f"<path d='M {x0:.1f} {yr0:.1f} L {x1:.1f} {yr0:.1f} L {x1:.1f} {yr:.1f}' stroke='{st_col}' stroke-width='1.1' opacity='0.5' fill='none'/>")
 
-            k_col = "#f97316" if not p["er_ok"] else ("#22d3ee" if p["kama_up"] else "#facc15")
-            kama_parts.append(f"<line x1='{x0:.1f}' y1='{yk0:.1f}' x2='{x1:.1f}' y2='{yk:.1f}' stroke='{k_col}' stroke-width='1.8'/>")
+            fl_col = "#f97316" if not p["er_ok"] else ("#22d3ee" if p["kama_up"] else "#facc15")
+            flow_parts.append(f"<line x1='{x0:.1f}' y1='{yk0:.1f}' x2='{x1:.1f}' y2='{yk:.1f}' stroke='{fl_col}' stroke-width='1.8'/>")
 
         if p.get("sig") == "BUY":
             marker_parts.append(f"<polygon points='{x1:.1f},{yst - 2:.1f} {x1 - 6:.1f},{yst + 11:.1f} {x1 + 6:.1f},{yst + 11:.1f}' fill='#00c891' stroke='#052e16' stroke-width='1'/>")
-            marker_parts.append(f"<text x='{x1:.1f}' y='{yst + 22:.1f}' fill='#4ade80' font-size='9.5' font-weight='bold' text-anchor='middle'>BUY</text>")
+            marker_parts.append(f"<text x='{x1:.1f}' y='{yst + 22:.1f}' fill='#4ade80' font-size='10' font-weight='bold' text-anchor='middle'>BUY</text>")
         elif p.get("sig") == "SELL":
             marker_parts.append(f"<polygon points='{x1:.1f},{yst + 2:.1f} {x1 - 6:.1f},{yst - 11:.1f} {x1 + 6:.1f},{yst - 11:.1f}' fill='#f03769' stroke='#450a0a' stroke-width='1'/>")
-            marker_parts.append(f"<text x='{x1:.1f}' y='{yst - 14:.1f}' fill='#f87171' font-size='9.5' font-weight='bold' text-anchor='middle'>SELL</text>")
+            marker_parts.append(f"<text x='{x1:.1f}' y='{yst - 14:.1f}' fill='#f87171' font-size='10' font-weight='bold' text-anchor='middle'>SELL</text>")
 
     lvl_parts = []
     if active_tr:
@@ -1158,30 +1199,30 @@ def build_renko_kama_svg_chart(rk: dict, live_px: float, active_tr: dict, use_tp
                 ys = to_y(sl_v)
                 sl_c = "#facc15" if active_tr.get("tp1_hit") else "#ef4444"
                 lvl_parts.append(f"<line x1='{pad_l}' y1='{ys:.1f}' x2='{w - pad_r}' y2='{ys:.1f}' stroke='{sl_c}' stroke-dasharray='6,3' stroke-width='1.8'/>")
-                lvl_parts.append(f"<rect x='{w - pad_r + 2}' y='{ys - 8:.1f}' width='84' height='16' rx='3' fill='{sl_c}'/>")
-                lvl_parts.append(f"<text x='{w - pad_r + 44}' y='{ys + 3.5:.1f}' fill='#090d16' font-size='9.5' font-weight='bold' text-anchor='middle'>SL ${sl_v:,.0f}</text>")
+                lvl_parts.append(f"<rect x='{w - pad_r + 2}' y='{ys - 8:.1f}' width='86' height='17' rx='3' fill='{sl_c}'/>")
+                lvl_parts.append(f"<text x='{w - pad_r + 45}' y='{ys + 3.5:.1f}' fill='#090d16' font-size='10' font-weight='bold' text-anchor='middle'>SL ${sl_v:,.0f}</text>")
 
     coords_str = " ".join(price_coords)
     price_poly = f"<polyline points='{coords_str}' fill='none' stroke='#e2e8f0' stroke-width='1.4' opacity='0.85'/>"
     y_live = to_y(live_px)
-    st_val_now = rk.get("st_line", live_px)
-    y_st_now = to_y(st_val_now)
-    st_now_col = "#00c891" if rk.get("st_trend", 1) == 1 else "#f03769"
+    base_val_now = rk.get("st_line", live_px)
+    y_base_now = to_y(base_val_now)
+    base_now_col = "#00c891" if rk.get("st_trend", 1) == 1 else "#f03769"
     last_x = to_x(n - 1, n)
 
     live_tags = (
         f"<circle cx='{last_x:.1f}' cy='{y_live:.1f}' r='3.5' fill='#38bdf8'/>"
-        f"<rect x='{w - pad_r + 2}' y='{y_st_now - 8:.1f}' width='84' height='16' rx='3' fill='{st_now_col}'/>"
-        f"<text x='{w - pad_r + 44}' y='{y_st_now + 3.5:.1f}' fill='#090d16' font-size='9.5' font-weight='bold' text-anchor='middle'>ST ${st_val_now:,.0f}</text>"
-        f"<rect x='{w - pad_r + 2}' y='{y_live - 8:.1f}' width='84' height='16' rx='3' fill='#38bdf8'/>"
-        f"<text x='{w - pad_r + 44}' y='{y_live + 3.5:.1f}' fill='#090d16' font-size='9.5' font-weight='bold' text-anchor='middle'>Px ${live_px:,.0f}</text>"
+        f"<rect x='{w - pad_r + 2}' y='{y_base_now - 8:.1f}' width='86' height='17' rx='3' fill='{base_now_col}'/>"
+        f"<text x='{w - pad_r + 45}' y='{y_base_now + 3.5:.1f}' fill='#090d16' font-size='10' font-weight='bold' text-anchor='middle'>Base ${base_val_now:,.0f}</text>"
+        f"<rect x='{w - pad_r + 2}' y='{y_live - 8:.1f}' width='86' height='17' rx='3' fill='#38bdf8'/>"
+        f"<text x='{w - pad_r + 45}' y='{y_live + 3.5:.1f}' fill='#090d16' font-size='10' font-weight='bold' text-anchor='middle'>Px ${live_px:,.0f}</text>"
     )
 
     svg_inner = (
         "".join(grid_parts)
-        + "".join(brick_parts)
-        + "".join(kama_parts)
-        + "".join(st_parts)
+        + "".join(step_parts)
+        + "".join(flow_parts)
+        + "".join(base_parts)
         + "".join(lvl_parts)
         + price_poly
         + "".join(marker_parts)
@@ -1190,7 +1231,7 @@ def build_renko_kama_svg_chart(rk: dict, live_px: float, active_tr: dict, use_tp
     return f"<svg viewBox='0 0 {w} {h}' style='width:100%; height:auto; background:#090d16; border-radius:8px; display:block;'>{svg_inner}</svg>"
 
 # ============================================================================
-# 24x7 BACKGROUND WORKER (NON-BLOCKING STARTUP + MULTI-TF SYNC)
+# 24x7 BACKGROUND WORKER (LOGIC UNCHANGED)
 # ============================================================================
 def _cfg_signature(cfg: dict) -> str:
     return json.dumps(cfg, sort_keys=True)
@@ -1316,7 +1357,7 @@ def background_worker(eng, worker_id):
         time.sleep(1.5)
 
 @st.cache_resource
-def get_master_engine_v28_1():
+def get_master_engine_v28_2():
     wid = int(time.time() * 1000)
     eng = {
         "worker_id": wid, "px": 0.0, "last_update": "--:--:--",
@@ -1329,7 +1370,7 @@ def get_master_engine_v28_1():
         "delta_last_status": "⏳ Delta Demo Connecting...",
         "cfg": {
             "timeframe": "5m",
-            "sig_mode": "ST Flip + Brick Step + KAMA",
+            "sig_mode": MODE_LABELS[0],
             "use_streak_filter": True,
             "max_brick_streak": 4,
             "use_auto_box": True,
@@ -1339,7 +1380,7 @@ def get_master_engine_v28_1():
             "st_factor": 3.0,
             "use_gaussian": True,
             "gauss_period": 20,
-            "kama_src_type": "Renko Brick (rClose)",
+            "kama_src_type": SRC_LABELS[0],
             "kama_len": 27,
             "use_kama_er": False,
             "min_kama_er": 0.20,
@@ -1358,7 +1399,7 @@ def get_master_engine_v28_1():
         "current_lot_size": 1,
         "loss_streak": 0,
         "deficit_pts": 0.0,
-        "last_lot_reason": "✅ AI-Renko Supertrend + KAMA इंजन सक्रिय।",
+        "last_lot_reason": "✅ क्वांट अल्गो इंजन सक्रिय।",
         "signal_history": [], "active_trade": None,
         "last_kline_ts": 0.0, "last_handled_sig_ts": 0,
         "renko": {},
@@ -1370,7 +1411,7 @@ def get_master_engine_v28_1():
     threading.Thread(target=background_worker, args=(eng, wid), daemon=True).start()
     return eng
 
-eng = get_master_engine_v28_1()
+eng = get_master_engine_v28_2()
 
 try:
     if "GEMINI_API_KEY" in st.secrets:
@@ -1382,38 +1423,37 @@ if "last_played_sound_id" not in st.session_state:
     st.session_state["last_played_sound_id"] = 0.0
 
 # ============================================================================
-# COLLAPSED SIDEBAR: FULL PINE SCRIPT PARAMETERS
+# COLLAPSED SIDEBAR (STEALTH LABELS — ALL CONTROLS & LOGIC INTACT)
 # ============================================================================
 with st.sidebar:
-    st.markdown("### ⚙️ Renko ST + KAMA सेटिंग्स")
-    st.caption("स्टेप 1: रैंकों बॉक्स और सुपरट्रेंड")
-    eng["cfg"]["use_auto_box"] = st.checkbox("Auto Box Size (Daily ATR-5)", value=bool(eng["cfg"]["use_auto_box"]))
-    eng["cfg"]["atr_period"] = int(st.number_input("Daily ATR पीरियड", min_value=1, max_value=30, value=int(eng["cfg"]["atr_period"])))
+    st.markdown("### ⚙️ सिस्टम पैरामीटर्स")
+    st.caption("स्टेप 1: डायनामिक रेंज और बेस सेटिंग्स")
+    eng["cfg"]["use_auto_box"] = st.checkbox("ऑटो रेंज स्केल चालू रखें", value=bool(eng["cfg"]["use_auto_box"]))
+    eng["cfg"]["atr_period"] = int(st.number_input("मैक्रो रेंज पीरियड", min_value=1, max_value=30, value=int(eng["cfg"]["atr_period"])))
     eng["cfg"]["range_divisor"] = float(st.number_input("रेंज डिवाइजर (10=बड़ा, 15=मीडियम, 20=छोटा)", min_value=1.0, max_value=60.0, value=float(eng["cfg"]["range_divisor"]), step=1.0))
-    eng["cfg"]["manual_box"] = float(st.number_input("मैनुअल बॉक्स साइज (Auto बंद होने पर)", min_value=10.0, max_value=2000.0, value=float(eng["cfg"]["manual_box"]), step=10.0))
-    eng["cfg"]["st_factor"] = float(st.number_input("रैंकों सुपरट्रेंड मल्टीप्लायर (ब्रिक्स)", min_value=1.0, max_value=8.0, value=float(eng["cfg"]["st_factor"]), step=0.5))
-    eng["cfg"]["use_gaussian"] = st.checkbox("Gaussian स्मूदिंग चालू रखें", value=bool(eng["cfg"]["use_gaussian"]))
-    eng["cfg"]["gauss_period"] = int(st.number_input("Gaussian पीरियड", min_value=2, max_value=100, value=int(eng["cfg"]["gauss_period"])))
+    eng["cfg"]["manual_box"] = float(st.number_input("मैनुअल यूनिट साइज (ऑटो बंद होने पर)", min_value=10.0, max_value=2000.0, value=float(eng["cfg"]["manual_box"]), step=10.0))
+    eng["cfg"]["st_factor"] = float(st.number_input("बेस मल्टीप्लायर", min_value=1.0, max_value=8.0, value=float(eng["cfg"]["st_factor"]), step=0.5))
+    eng["cfg"]["use_gaussian"] = st.checkbox("प्राइस स्मूदिंग चालू रखें", value=bool(eng["cfg"]["use_gaussian"]))
+    eng["cfg"]["gauss_period"] = int(st.number_input("स्मूदिंग पीरियड", min_value=2, max_value=100, value=int(eng["cfg"]["gauss_period"])))
 
     st.markdown("---")
-    st.caption("स्टेप 2: KAMA एवं स्ट्रीक फ़िल्टर")
-    kama_opts = ["Renko Brick (rClose)", "Candle Close"]
-    k_idx = 0 if eng["cfg"]["kama_src_type"] == kama_opts[0] else 1
-    eng["cfg"]["kama_src_type"] = st.selectbox("KAMA सोर्स", kama_opts, index=k_idx)
-    eng["cfg"]["kama_len"] = int(st.number_input("KAMA पीरियड", min_value=5, max_value=100, value=int(eng["cfg"]["kama_len"])))
-    eng["cfg"]["use_kama_er"] = st.checkbox("KAMA साइडवेज़ (ER) फ़िल्टर", value=bool(eng["cfg"]["use_kama_er"]))
-    eng["cfg"]["min_kama_er"] = float(st.number_input("न्यूनतम KAMA ER", min_value=0.05, max_value=0.60, value=float(eng["cfg"]["min_kama_er"]), step=0.05))
-    eng["cfg"]["use_streak_filter"] = st.checkbox("Max Brick Streak Filter", value=bool(eng["cfg"]["use_streak_filter"]))
-    eng["cfg"]["max_brick_streak"] = int(st.number_input("अधिकतम लगातार ब्रिक्स", min_value=2, max_value=12, value=int(eng["cfg"]["max_brick_streak"])))
+    st.caption("स्टेप 2: अडेप्टिव फ़िल्टर एवं सीक्वेंस")
+    k_idx = 0 if eng["cfg"]["kama_src_type"] == SRC_LABELS[0] else 1
+    eng["cfg"]["kama_src_type"] = st.selectbox("फ़िल्टर सोर्स", SRC_LABELS, index=k_idx)
+    eng["cfg"]["kama_len"] = int(st.number_input("फ़िल्टर पीरियड", min_value=5, max_value=100, value=int(eng["cfg"]["kama_len"])))
+    eng["cfg"]["use_kama_er"] = st.checkbox("साइडवेज़ स्ट्रेंथ फ़िल्टर", value=bool(eng["cfg"]["use_kama_er"]))
+    eng["cfg"]["min_kama_er"] = float(st.number_input("न्यूनतम स्ट्रेंथ इंडेक्स", min_value=0.05, max_value=0.60, value=float(eng["cfg"]["min_kama_er"]), step=0.05))
+    eng["cfg"]["use_streak_filter"] = st.checkbox("मैक्स सीक्वेंस फ़िल्टर", value=bool(eng["cfg"]["use_streak_filter"]))
+    eng["cfg"]["max_brick_streak"] = int(st.number_input("अधिकतम लगातार स्टेप्स", min_value=2, max_value=12, value=int(eng["cfg"]["max_brick_streak"])))
 
     st.markdown("---")
-    st.caption("स्टेप 3: TP / SL / ट्रेलिंग / ब्रोकरेज")
-    eng["cfg"]["tp1_bricks"] = float(st.number_input("TP1 टारगेट (ब्रिक्स)", min_value=0.4, max_value=5.0, value=float(eng["cfg"]["tp1_bricks"]), step=0.05))
-    eng["cfg"]["tp2_bricks"] = float(st.number_input("TP2 रनर टारगेट (ब्रिक्स)", min_value=1.0, max_value=10.0, value=float(eng["cfg"]["tp2_bricks"]), step=0.1))
-    eng["cfg"]["sl_bricks"] = float(st.number_input("Stop Loss दूरी (ब्रिक्स)", min_value=0.5, max_value=5.0, value=float(eng["cfg"]["sl_bricks"]), step=0.1))
+    st.caption("स्टेप 3: TP / SL / ट्रेलिंग / फीस")
+    eng["cfg"]["tp1_bricks"] = float(st.number_input("TP1 टारगेट (यूनिट)", min_value=0.4, max_value=5.0, value=float(eng["cfg"]["tp1_bricks"]), step=0.05))
+    eng["cfg"]["tp2_bricks"] = float(st.number_input("TP2 रनर टारगेट (यूनिट)", min_value=1.0, max_value=10.0, value=float(eng["cfg"]["tp2_bricks"]), step=0.1))
+    eng["cfg"]["sl_bricks"] = float(st.number_input("Stop Loss दूरी (यूनिट)", min_value=0.5, max_value=5.0, value=float(eng["cfg"]["sl_bricks"]), step=0.1))
     eng["cfg"]["use_trail_beyond_tp2"] = st.checkbox("TP2 के बाद प्रॉफिट ट्रेलिंग", value=bool(eng["cfg"]["use_trail_beyond_tp2"]))
-    eng["cfg"]["trail_lock_bricks"] = float(st.number_input("TP2 ट्रेलिंग गैप (ब्रिक्स)", min_value=0.3, max_value=3.0, value=float(eng["cfg"]["trail_lock_bricks"]), step=0.1))
-    eng["cfg"]["anti_wick_sl"] = st.checkbox("Anti-Wick Renko SL", value=bool(eng["cfg"]["anti_wick_sl"]))
+    eng["cfg"]["trail_lock_bricks"] = float(st.number_input("TP2 ट्रेलिंग गैप (यूनिट)", min_value=0.3, max_value=3.0, value=float(eng["cfg"]["trail_lock_bricks"]), step=0.1))
+    eng["cfg"]["anti_wick_sl"] = st.checkbox("स्मार्ट Anti-Wick SL", value=bool(eng["cfg"]["anti_wick_sl"]))
     eng["cfg"]["brok_pts"] = float(st.number_input("ब्रोकरेज/फीस प्रति ट्रेड (Pts)", min_value=0.0, max_value=100.0, value=float(eng["cfg"]["brok_pts"]), step=1.0))
 
     st.markdown("---")
@@ -1423,7 +1463,7 @@ with st.sidebar:
     eng["cfg"]["max_lot_mult"] = int(st.number_input("AI Max Recovery Multiplier (1 = Fixed)", min_value=1, max_value=5, value=int(eng["cfg"]["max_lot_mult"])))
 
 # ============================================================================
-# TOP CONTROL BAR (ALWAYS VISIBLE IMMEDIATELY — TIMEFRAME + MODE + CONTROLS)
+# TOP CONTROL BAR (MOBILE-CLEAN, RESPONSIVE)
 # ============================================================================
 c_tf, c_mode, c_tpsl, c_ref, c_snd = st.columns([0.18, 0.28, 0.22, 0.18, 0.14])
 
@@ -1436,33 +1476,32 @@ with c_tf:
         eng["last_kline_ts"] = 0.0
 
 with c_mode:
-    mode_opts = ["ST Flip + Brick Step + KAMA", "Only ST Flip + KAMA (Clean)"]
-    cur_m = eng["cfg"].get("sig_mode", mode_opts[0])
-    m_idx = 0 if cur_m == mode_opts[0] else 1
-    sel_mode = st.selectbox("📌 एंट्री मोड", mode_opts, index=m_idx)
+    cur_m = eng["cfg"].get("sig_mode", MODE_LABELS[0])
+    m_idx = 0 if cur_m == MODE_LABELS[0] else 1
+    sel_mode = st.selectbox("📌 सिग्नल मोड", MODE_LABELS, index=m_idx)
     if sel_mode != cur_m:
         eng["cfg"]["sig_mode"] = sel_mode
         eng["last_kline_ts"] = 0.0
 
 with c_tpsl:
-    st.markdown("<div style='height:26px;'></div>", unsafe_allow_html=True)
+    st.markdown("<div class='desk-spacer'></div>", unsafe_allow_html=True)
     sel_tpsl = st.checkbox("🎯 TP/SL + Trail (बंद = Flip)", value=bool(eng["cfg"]["use_tpsl_engine"]))
     if sel_tpsl != eng["cfg"]["use_tpsl_engine"]:
         eng["cfg"]["use_tpsl_engine"] = sel_tpsl
         eng["last_kline_ts"] = 0.0
 
 with c_ref:
-    st.markdown("<div style='height:26px;'></div>", unsafe_allow_html=True)
+    st.markdown("<div class='desk-spacer'></div>", unsafe_allow_html=True)
     if st.button("🔄 रिफ्रेश / IP"):
         eng["last_kline_ts"] = 0.0
         threading.Thread(target=lambda: (eng.__setitem__("server_ip", fetch_server_public_ip()), auto_verify_delta_demo_wallet(eng)), daemon=True).start()
 
 with c_snd:
-    st.markdown("<div style='height:26px;'></div>", unsafe_allow_html=True)
+    st.markdown("<div class='desk-spacer'></div>", unsafe_allow_html=True)
     sound_enabled = st.checkbox("🔊 साउंड", value=True)
 
 # ============================================================================
-# LIVE DASHBOARD RENDERER (NO NESTED F-STRINGS, 100% PYTHON 3.8–3.13 SAFE)
+# LIVE DASHBOARD RENDERER (MOBILE RESPONSIVE + 100% STEALTH UI)
 # ============================================================================
 def render_live_dashboard():
     srv_ip_txt = str(eng.get("server_ip", "Detecting..."))
@@ -1470,13 +1509,13 @@ def render_live_dashboard():
     delta_st_txt = str(eng.get("delta_last_status", "Ready"))
 
     st.markdown(clean_html(
-        "<div style='display:grid; grid-template-columns:1fr 1fr 1.2fr; gap:10px; margin-bottom:10px;'>"
+        "<div class='status-strip'>"
         "<div class='ip-badge-box'><span>🌐 <b>Server IP:</b></span>"
-        "<code style='color:#facc15; background:#1e293b; padding:2px 8px; border-radius:5px; font-size:13px; font-weight:900;'>" + srv_ip_txt + "</code></div>"
-        "<div class='ai-badge-box'><span>🧠 <b>AI Model:</b></span>"
-        "<b style='color:#4ade80; font-size:13px;'>" + ai_mod_txt + "</b></div>"
+        "<code style='color:#facc15; background:#1e293b; padding:2px 8px; border-radius:5px; font-size:12.5px; font-weight:900;'>" + srv_ip_txt + "</code></div>"
+        "<div class='ai-badge-box'><span>🧠 <b>AI Engine:</b></span>"
+        "<b style='color:#4ade80; font-size:12.5px;'>" + ai_mod_txt + "</b></div>"
         "<div class='delta-badge-box'><span>⚡ <b>Delta Demo:</b></span>"
-        "<span style='color:#38bdf8; font-weight:700;'>" + delta_st_txt + "</span></div>"
+        "<span style='color:#38bdf8; font-weight:700; font-size:12px;'>" + delta_st_txt + "</span></div>"
         "</div>"
     ), unsafe_allow_html=True)
 
@@ -1516,21 +1555,21 @@ def render_live_dashboard():
                     f"SL: <b style='color:#facc15;'>${act_tr.get('sl', 0):,.1f}</b> | Peak: +{act_tr['peak_pts']:.1f}p"
                 )
             else:
-                banner_title = f"{dir_icon} {act_tr['type']} चालू [{tf_lbl} | 📦 {t_lots}L ({t_mult}x)] — FLIP-TO-FLIP"
-                banner_sub = f"एंट्री: ${act_tr['entry']:,.1f} | Peak: +{act_tr['peak_pts']:.1f}p | Reversal ST: <b>${st_line_px:,.1f} ({st_dist_pts:.0f}p दूर)</b>"
+                banner_title = f"{dir_icon} {act_tr['type']} चालू [{tf_lbl} | 📦 {t_lots}L ({t_mult}x)] — SIGNAL MODE"
+                banner_sub = f"एंट्री: ${act_tr['entry']:,.1f} | Peak: +{act_tr['peak_pts']:.1f}p | Base Level: <b>${st_line_px:,.1f} ({st_dist_pts:.0f}p दूर)</b>"
             w_live = act_tr.get("weighted_pts", act_tr["live_pts"])
             right_stat_label = f"LIVE PNL ({t_mult}x = {w_live:+.0f}p)"
             right_stat_val = f"{act_tr['live_pts']:+.1f} Pts"
             right_stat_col = "#4ade80" if act_tr["live_pts"] >= 0 else "#f87171"
         else:
             banner_cls = "lock-wait"
-            banner_title = f"⚪ अगले Renko ST + KAMA कन्फर्म्ड सिग्नल की प्रतीक्षा ({tf_lbl} | {conf_status_txt})"
-            banner_sub = f"1 Brick: ${box_sz:,.1f} | KAMA: ${rk.get('kama', 0):,.1f} (ER: {rk.get('er', 0):.2f}) | ST Line: ${st_line_px:,.1f} ({st_dist_pts:.0f}p दूर)"
-            right_stat_label = "ST DISTANCE"
+            banner_title = f"⚪ अगले कन्फर्म्ड सिग्नल की प्रतीक्षा ({tf_lbl} | {conf_status_txt})"
+            banner_sub = f"Unit: ${box_sz:,.1f} | Flow: ${rk.get('kama', 0):,.1f} (Idx: {rk.get('er', 0):.2f}) | Base Level: ${st_line_px:,.1f} ({st_dist_pts:.0f}p दूर)"
+            right_stat_label = "BASE DISTANCE"
             right_stat_val = f"{st_dist_pts:.0f} Pts"
             right_stat_col = "#facc15"
 
-        svg_chart_html = build_renko_kama_svg_chart(rk, eng["px"], act_tr, cfg["use_tpsl_engine"])
+        svg_chart_html = build_quant_svg_chart(rk, eng["px"], act_tr, cfg["use_tpsl_engine"])
 
         hist_parts = []
         for h in eng.get("signal_history", []):
@@ -1543,23 +1582,23 @@ def render_live_dashboard():
             h_lots = int(h.get("lot_size", 1))
             w_pts = h.get("weighted_pts", h["live_pts"] * h_mult)
             lot_col = "#facc15" if h_mult > 1 else "#38bdf8"
-            lot_tag = f"<span style='background:#1e1b4b; border:1px solid {lot_col}; color:{lot_col}; padding:1px 7px; border-radius:5px; font-size:11px; font-weight:800; margin-left:6px;'>📦 {h_lots}L ({h_mult}x)</span>"
+            lot_tag = f"<span style='background:#1e1b4b; border:1px solid {lot_col}; color:{lot_col}; padding:1px 6px; border-radius:5px; font-size:10.8px; font-weight:800; margin-left:4px;'>📦 {h_lots}L ({h_mult}x)</span>"
             lot_rsn_txt = h.get("lot_reason", "1x Base Lot")
 
             hist_parts.append(
-                f"<div class='item-card {h_cls}' style='display:flex; justify-content:space-between; align-items:center;'>"
-                f"<div>"
-                f"<b style='color:{h_col}; font-size:13.5px;'>{h['open_time']} — {h['type']} @ ${h['entry']:,.1f}</b>"
-                f"{lot_tag}"
-                f"<span style='font-size:11.5px; color:#facc15; margin-left:6px;'>[{sts_badge}]</span><br>"
-                f"<span style='color:#cbd5e1; font-size:12px;'>{h['entry_reason']}</span><br>"
-                f"<span style='color:#e9d5ff; font-size:11.5px;'>🧠 {lot_rsn_txt}</span><br>"
-                f"<span style='color:#38bdf8; font-size:11.8px;'>{h['exit_reason']}</span>"
+                f"<div class='item-card {h_cls} hist-card-row'>"
+                f"<div style='flex:1; min-width:0;'>"
+                f"<b style='color:{h_col}; font-size:13px;'>{h['open_time']} — {h['type']} @ ${h['entry']:,.1f}</b>"
+                f"{lot_tag} "
+                f"<span style='font-size:11px; color:#facc15;'>[{sts_badge}]</span><br>"
+                f"<span style='color:#cbd5e1; font-size:11.8px;'>{h['entry_reason']}</span><br>"
+                f"<span style='color:#e9d5ff; font-size:11.3px;'>🧠 {lot_rsn_txt}</span><br>"
+                f"<span style='color:#38bdf8; font-size:11.5px;'>{h['exit_reason']}</span>"
                 f"</div>"
-                f"<div style='text-align:right; min-width:120px;'>"
-                f"<div style='font-size:15.5px; font-weight:900; color:{p_col};'>{h['live_pts']:+.1f}p</div>"
-                f"<div style='font-size:11.5px; font-weight:800; color:#facc15;'>{h_mult}x: {w_pts:+.1f}p</div>"
-                f"<div style='font-size:10.8px; color:#94a3b8;'>Peak: +{h['peak_pts']:.1f}p</div>"
+                f"<div class='hist-pnl-col'>"
+                f"<div style='font-size:15px; font-weight:900; color:{p_col};'>{h['live_pts']:+.1f}p</div>"
+                f"<div style='font-size:11.3px; font-weight:800; color:#facc15;'>{h_mult}x: {w_pts:+.1f}p</div>"
+                f"<div style='font-size:10.6px; color:#94a3b8;'>Peak: +{h['peak_pts']:.1f}p</div>"
                 f"</div></div>"
             )
         hist_cards = "".join(hist_parts)
@@ -1570,9 +1609,9 @@ def render_live_dashboard():
         wr_val = bt.get("win_rate", 0.0)
         wr_col = "#4ade80" if wr_val >= 60.0 else "#facc15"
         er_col = "#4ade80" if rk.get("er_ok") else "#f97316"
-        mode_lbl = "TP/SL + Trail" if cfg["use_tpsl_engine"] else "Flip-to-Flip"
+        mode_lbl = "TP/SL + Trail" if cfg["use_tpsl_engine"] else "Signal Mode"
         tp2_suffix = (" | 🎯 TP2: " + str(bt.get("tp2_hits", 0))) if cfg["use_tpsl_engine"] else ""
-        box_mode_lbl = "Auto Daily ATR-5" if cfg["use_auto_box"] else "Manual"
+        box_mode_lbl = "Auto Dynamic" if cfg["use_auto_box"] else "Manual"
         def_val = float(eng.get("deficit_pts", 0.0))
         def_col = "#f87171" if def_val > 0 else "#4ade80"
         l_stk = int(eng.get("loss_streak", 0))
@@ -1586,9 +1625,9 @@ def render_live_dashboard():
 
         bt_table_html = (
             "<table class='bt-table'>"
-            f"<tr><td style='color:#94a3b8;'>RENKO ST + KAMA ({tf_lbl})</td><td style='text-align:right; font-weight:900; color:{conf_status_col};'>{conf_status_txt}</td></tr>"
-            f"<tr><td style='color:#94a3b8;'>1 Brick | KAMA ER</td><td style='text-align:right; color:{er_col}; font-weight:700;'>{box_sz:.1f} pts | ER: {rk.get('er', 0):.2f}</td></tr>"
-            f"<tr><td style='color:#94a3b8;'>Mode | Blocked</td><td style='text-align:right; color:#38bdf8; font-weight:700;'>{mode_lbl} | 🛡️ {blk_v}</td></tr>"
+            f"<tr><td style='color:#94a3b8;'>QUANT ENGINE ({tf_lbl})</td><td style='text-align:right; font-weight:900; color:{conf_status_col};'>{conf_status_txt}</td></tr>"
+            f"<tr><td style='color:#94a3b8;'>1 Unit | Strength</td><td style='text-align:right; color:{er_col}; font-weight:700;'>{box_sz:.1f} pts | Idx: {rk.get('er', 0):.2f}</td></tr>"
+            f"<tr><td style='color:#94a3b8;'>Mode | Filtered</td><td style='text-align:right; color:#38bdf8; font-weight:700;'>{mode_lbl} | 🛡️ {blk_v}</td></tr>"
             f"<tr><td style='color:#94a3b8;'>Total Trades (W / L)</td><td style='text-align:right; color:#f8fafc; font-weight:700;'>{tot_trds} ({wins_v}W / {losses_v}L)</td></tr>"
             f"<tr><td style='color:#94a3b8;'>Win Rate %</td><td style='text-align:right; color:{wr_col}; font-weight:800;'>{wr_val:.1f}%{tp2_suffix}</td></tr>"
             f"<tr><td style='color:#94a3b8;'>Gross Points Won</td><td style='text-align:right; color:#4ade80; font-weight:700;'>+{gp_v:.1f} pts</td></tr>"
@@ -1599,7 +1638,6 @@ def render_live_dashboard():
         )
 
         kama_now = rk.get("kama", 0.0)
-        macro_atr_now = rk.get("macro_atr", 0.0)
         b_bot_now = rk.get("brick_bot", 0.0)
         b_top_now = rk.get("brick_top", 0.0)
         b_stk_now = rk.get("brick_streak", 1)
@@ -1608,8 +1646,6 @@ def render_live_dashboard():
         cur_lot_m = eng.get("current_lot_mult", 1)
         max_lot_cfg = cfg["max_lot_mult"]
         sig_m_txt = cfg["sig_mode"]
-        st_fac_cfg = cfg["st_factor"]
-        k_len_cfg = cfg["kama_len"]
         lot_rsn_top = eng.get("last_lot_reason", "")
         last_upd = eng["last_update"]
         px_now = eng["px"]
@@ -1617,71 +1653,71 @@ def render_live_dashboard():
 
         left_body = (
             f"<div class='lock-banner {banner_cls}'>"
-            f"<div><div style='font-size:18px; font-weight:900;'>{banner_title}</div>"
-            f"<div style='font-size:12.5px; margin-top:3px; opacity:0.95;'>{banner_sub}</div></div>"
-            f"<div style='text-align:right; min-width:155px;'>"
-            f"<div style='font-size:11px; text-transform:uppercase; opacity:0.85;'>{right_stat_label}</div>"
-            f"<div style='font-size:23px; font-weight:900; color:{right_stat_col};'>{right_stat_val}</div>"
+            f"<div style='flex:1; min-width:0;'><div class='banner-title'>{banner_title}</div>"
+            f"<div class='banner-sub'>{banner_sub}</div></div>"
+            f"<div class='banner-right'>"
+            f"<div style='font-size:10.8px; text-transform:uppercase; opacity:0.85;'>{right_stat_label}</div>"
+            f"<div class='banner-pnl' style='color:{right_stat_col};'>{right_stat_val}</div>"
             f"<div style='font-size:11px; opacity:0.8;'>● {last_upd}</div></div></div>"
 
             f"<div class='chart-box'>"
-            f"<div style='display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;'>"
-            f"<span style='font-size:14px; font-weight:900; color:#38bdf8;'>📈 AI-RENKO SUPERTREND + KAMA [{tf_lbl}] (Box: ${box_sz:.1f} | ST: {st_fac_cfg}x | KAMA: {k_len_cfg})</span>"
-            f"<span style='font-size:11.5px; color:#cbd5e1;'><b style='color:#e2e8f0;'>━ Price</b> &nbsp;|&nbsp; <b style='color:#22d3ee;'>━ KAMA (${kama_now:,.0f})</b> &nbsp;|&nbsp; <b style='color:{st_trend_col};'>━ Renko ST (${st_line_px:,.0f})</b></span>"
+            f"<div style='display:flex; justify-content:space-between; align-items:center; margin-bottom:7px; flex-wrap:wrap; gap:5px;'>"
+            f"<span style='font-size:13.5px; font-weight:900; color:#38bdf8;'>📈 PRO QUANT LIVE ENGINE [{tf_lbl}] (Unit: ${box_sz:.1f})</span>"
+            f"<span style='font-size:11.2px; color:#cbd5e1;'><b style='color:#e2e8f0;'>━ Price</b> &nbsp;|&nbsp; <b style='color:#22d3ee;'>━ Flow (${kama_now:,.0f})</b> &nbsp;|&nbsp; <b style='color:{st_trend_col};'>━ Base (${st_line_px:,.0f})</b></span>"
             f"</div>{svg_chart_html}</div>"
 
             f"<div class='sub-grid'>"
             f"<div class='card-box'>"
-            f"<div class='card-title'><span>🧱 1. रैंकों एवं KAMA कन्फर्मेशन</span><span style='color:{conf_status_col};'>{conf_status_txt}</span></div>"
-            f"<div class='stat-row'><span>बॉक्स साइज ({box_mode_lbl}):</span><b style='color:#facc15;'>${box_sz:.1f} (Daily ATR: ${macro_atr_now:.0f})</b></div>"
-            f"<div class='stat-row'><span>ब्रिक बॉक्स (Bot – Top | Streak):</span><b>${b_bot_now:,.1f} – ${b_top_now:,.1f} (#{b_stk_now})</b></div>"
-            f"<div class='stat-row'><span>KAMA ({k_len_cfg}) & ER:</span><b style='color:#22d3ee;'>${kama_now:,.1f} | ER: {rk.get('er', 0):.2f}</b></div>"
-            f"<div class='stat-row' style='border:none;'><span>SuperTrend लाइन (ST):</span><b style='color:{st_trend_col};'>${st_line_px:,.1f} ({st_dist_pts:.0f}p दूर)</b></div>"
+            f"<div class='card-title'><span>⚡ 1. लाइव इंजन एवं ट्रेंड स्टेटस</span><span style='color:{conf_status_col};'>{conf_status_txt}</span></div>"
+            f"<div class='stat-row'><span>यूनिट साइज ({box_mode_lbl}):</span><b style='color:#facc15;'>${box_sz:.1f}</b></div>"
+            f"<div class='stat-row'><span>सक्रिय ज़ोन (Low – High | Seq):</span><b>${b_bot_now:,.1f} – ${b_top_now:,.1f} (#{b_stk_now})</b></div>"
+            f"<div class='stat-row'><span>अडेप्टिव फ्लो एवं इंडेक्स:</span><b style='color:#22d3ee;'>${kama_now:,.1f} | Idx: {rk.get('er', 0):.2f}</b></div>"
+            f"<div class='stat-row' style='border:none;'><span>बेस रिवर्सल लेवल:</span><b style='color:{st_trend_col};'>${st_line_px:,.1f} ({st_dist_pts:.0f}p दूर)</b></div>"
             f"</div>"
 
             f"<div class='card-box'>"
             f"<div class='card-title'><span>🧠 2. लॉट ब्रेन एवं बैकटेस्ट स्कोप</span><span style='color:#facc15;'>Lot: {cur_lot_sz}L ({cur_lot_m}x / Max {max_lot_cfg}x)</span></div>"
             f"<div class='stat-row'><span>कैंडल्स एनालाइज़ की गईं ({tf_lbl}):</span><b>{bars_cnt} कन्फर्म्ड बार्स</b></div>"
-            f"<div class='stat-row'><span>एंट्री मोड:</span><b style='color:#38bdf8;'>{sig_m_txt}</b></div>"
+            f"<div class='stat-row'><span>सिग्नल मोड:</span><b style='color:#38bdf8;'>{sig_m_txt}</b></div>"
             f"<div class='stat-row'><span>पेंडिंग लॉस डेफिसिट:</span><b style='color:{def_col};'>{-def_val:+.1f} Pts (Streak #{l_stk})</b></div>"
-            f"<div style='font-size:11.8px; color:#e9d5ff; margin-top:5px;'>🧠 {lot_rsn_top}</div>"
+            f"<div style='font-size:11.6px; color:#e9d5ff; margin-top:5px;'>🧠 {lot_rsn_top}</div>"
             f"</div></div>"
         )
 
         full_html = (
             "<div>"
             "<div class='top-bar'>"
-            "<div>"
-            f"<div style='font-size:19px; font-weight:900; color:#38bdf8;'>⚡ PRO QUANT V28.1 — AI-RENKO SUPERTREND + KAMA [{tf_lbl}]</div>"
-            f"<div style='font-size:12.5px; color:#94a3b8; margin-top:2px;'>🧱 Box: <b style='color:#facc15;'>${box_sz:.1f}</b> | 📊 Mode: <b>{mode_lbl}</b> | 🎯 Win Rate: <b style='color:{wr_col};'>{wr_val:.1f}% ({wins_v}W/{losses_v}L)</b> | 💰 Net Profit: <b style='color:{net_col};'>{net_p:+.1f} Pts</b></div>"
+            "<div style='flex:1; min-width:0;'>"
+            f"<div class='top-title'>⚡ PRO QUANT V28.2 — ALGO DESK [{tf_lbl}]</div>"
+            f"<div class='top-sub'>📐 Unit: <b style='color:#facc15;'>${box_sz:.1f}</b> | 📊 Mode: <b>{mode_lbl}</b> | 🎯 Win Rate: <b style='color:{wr_col};'>{wr_val:.1f}% ({wins_v}W/{losses_v}L)</b> | 💰 Net Profit: <b style='color:{net_col};'>{net_p:+.1f} Pts</b></div>"
             "</div>"
-            "<div style='text-align:right;'>"
-            f"<div style='font-size:21px; font-weight:900; color:#f8fafc;'>BTC: ${px_now:,.1f}</div>"
+            "<div class='top-price-box'>"
+            f"<div class='top-price'>BTC: ${px_now:,.1f}</div>"
             f"<div style='color:#4ade80; font-size:12px; font-weight:bold;'>● {last_upd}</div>"
             "</div></div>"
 
             "<div class='main-grid'>"
             "<div>" + left_body +
             "<div class='history-panel'>"
-            "<div style='font-size:14px; font-weight:900; color:#4ade80; margin-bottom:8px; border-bottom:1px solid #334155; padding-bottom:6px; display:flex; justify-content:space-between; flex-wrap:wrap;'>"
-            f"<span>📜 AI-Renko ST + KAMA ट्रेड हिस्ट्री [{tf_lbl}] (पिछले {hist_len} ट्रेड)</span>"
+            "<div style='font-size:13.5px; font-weight:900; color:#4ade80; margin-bottom:8px; border-bottom:1px solid #334155; padding-bottom:6px; display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px;'>"
+            f"<span>📜 अल्गो ट्रेड हिस्ट्री [{tf_lbl}] (पिछले {hist_len} ट्रेड)</span>"
             f"<span style='color:{net_col};'>Net: {net_p:+.1f} Pts ({wins_v}W / {losses_v}L)</span>"
             "</div>" + hist_cards + "</div>"
             "</div>"
 
             "<div class='bt-panel'>"
-            "<div style='font-size:14.5px; font-weight:900; color:#facc15; margin-bottom:10px; border-bottom:1px solid #334155; padding-bottom:6px;'>📊 बैकटेस्ट रिपोर्ट (Pine Script Table Parity)</div>"
+            "<div style='font-size:14px; font-weight:900; color:#facc15; margin-bottom:10px; border-bottom:1px solid #334155; padding-bottom:6px;'>📊 लाइव परफॉर्मेंस रिपोर्ट</div>"
             + bt_table_html +
             "<div class='item-card ic-ai' style='margin-top:12px;'>"
             "<b>⚙️ एडवांस सेटिंग्स टिप:</b><br>"
-            "<span style='color:#cbd5e1;'>बाईं ओर ऊपर <b>&gt;</b> आइकन खोलकर आप Auto/Manual Box, Divisor (10/15/20), ST Factor (3.0), Gaussian, KAMA ER, TP1/TP2/SL Bricks और AI Max Lot लाइव बदल सकते हैं।</span>"
+            "<span style='color:#cbd5e1;'>बाईं ओर ऊपर <b>&gt;</b> आइकन खोलकर आप रेंज स्केल, फ़िल्टर, TP/SL यूनिट और AI लॉट सेटिंग्स लाइव बदल सकते हैं।</span>"
             "</div></div></div></div>"
         )
         st.markdown(clean_html(full_html), unsafe_allow_html=True)
     else:
         err_msg = (" (" + str(eng["last_err"]) + ")") if eng.get("last_err") else ""
         tf_wait = eng["cfg"].get("timeframe", "5m")
-        st.warning(f"⏳ V28.1 (AI-Renko Supertrend + KAMA [{tf_wait}]) डेटा लोड हो रहा है... कृपया 2–3 सेकंड प्रतीक्षा करें।{err_msg}")
+        st.warning(f"⏳ PRO QUANT V28.2 [{tf_wait}] डेटा लोड हो रहा है... कृपया 2–3 सेकंड प्रतीक्षा करें।{err_msg}")
 
 if hasattr(st, "fragment"):
     @st.fragment(run_every=2)
