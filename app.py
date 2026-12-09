@@ -15,7 +15,7 @@ import hashlib
 from datetime import datetime, timedelta
 
 st.set_page_config(
-    page_title="Pro Quant V28.3 - Institutional Algo Desk",
+    page_title="Pro Quant V28.4 - Institutional Algo Desk",
     layout="wide",
     initial_sidebar_state="collapsed"
 )
@@ -102,7 +102,7 @@ div.stButton > button:hover { background-color: #38bdf8 !important; color: #090d
 """), unsafe_allow_html=True)
 
 # ============================================================================
-# CONSTANTS & CONFIG (ALL INTERNAL LOGIC INTACT + 200 MA FILTER)
+# CONSTANTS & CONFIG (ALL INTERNAL LOGIC INTACT + 200 MA SOURCE SELECTOR)
 # ============================================================================
 HARDCODED_DELTA_API_KEY = "7KBIKEhD3yjFWO7tmW6golXOrbnAQW"
 HARDCODED_DELTA_API_SECRET = "SVGs8vtF6CpNqT0ldyLGgPskGoo7w3QJ24v2ytJqB1CWn2xZIS0U7iBcNFDb"
@@ -172,7 +172,7 @@ def _delta_signed_headers(api_key: str, api_secret: str, method: str, path: str,
         "signature": sig,
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "pro-quant-v28-3-desk"
+        "User-Agent": "pro-quant-v28-4-desk"
     }
 
 def _get_live_delta_btc_position_size(base_url: str, prod_id: int, api_key: str, api_secret: str):
@@ -434,7 +434,7 @@ def decide_lot_multiplier_with_ai(eng: dict, new_dir: str, loss_streak: int, def
     return quant_lot_sizer(new_dir, loss_streak, deficit_pts, er_val, box_size, max_mult)
 
 # ============================================================================
-# HYPERLIQUID DATA + CORE QUANT ENGINE (WITH 200 MA TREND FILTER)
+# HYPERLIQUID DATA + CORE QUANT ENGINE (WITH 200 MA CANDLE OR RENKO SOURCE)
 # ============================================================================
 def fetch_live_btc_price():
     try:
@@ -496,35 +496,12 @@ def compute_gaussian_filter(closes: list, length: int) -> list:
         g[i] = a2 * closes[i] + 2.0 * om_a * g1 - om_a2 * g2
     return g
 
-def compute_macro_ma(closes: list, period: int, ma_mode_label: str) -> list:
-    """Computes 200-period SMA (Type A) or EMA (Type B) cleanly in O(n)"""
-    n = len(closes)
-    if n == 0:
-        return []
-    p = max(2, int(period))
-    out = [closes[0]] * n
-    if ma_mode_label == MACRO_TYPE_LABELS[1]:
-        k = 2.0 / float(p + 1)
-        for i in range(1, n):
-            out[i] = closes[i] * k + out[i - 1] * (1.0 - k)
-    else:
-        run_sum = 0.0
-        for i in range(n):
-            run_sum += closes[i]
-            if i >= p:
-                run_sum -= closes[i - p]
-                out[i] = run_sum / float(p)
-            else:
-                out[i] = run_sum / float(i + 1)
-    return out
-
 def fetch_renko_kama_engine(cfg: dict):
     try:
         tf = cfg["timeframe"]
         tf_min = TF_MINUTES_MAP.get(tf, 5)
         now_ms = int(time.time() * 1000)
 
-        # Extra warmup bars so 200 MA is exact across all timeframes
         bars_to_fetch = 1600 if tf_min <= 15 else (1100 if tf_min <= 60 else 700)
         start_ms = now_ms - (bars_to_fetch * tf_min * 60 * 1000)
 
@@ -578,7 +555,9 @@ def fetch_renko_kama_engine(cfg: dict):
         use_ma_flt = bool(cfg.get("use_macro_ma", True))
         ma_len = max(10, int(cfg.get("macro_ma_len", 200)))
         ma_type_lbl = cfg.get("macro_ma_type", MACRO_TYPE_LABELS[0])
-        ma_arr = compute_macro_ma(closes, ma_len, ma_type_lbl)
+        ma_src_lbl = cfg.get("macro_ma_src", SRC_LABELS[1])
+        ma_is_ema = (ma_type_lbl == MACRO_TYPE_LABELS[1])
+        ma_k = 2.0 / float(ma_len + 1)
 
         use_auto_box = bool(cfg["use_auto_box"])
         range_div = max(1.0, float(cfg["range_divisor"]))
@@ -620,6 +599,10 @@ def fetch_renko_kama_engine(cfg: dict):
         kama = None
         fast_sc = 2.0 / 3.0
         slow_sc = 2.0 / 31.0
+
+        ma_src_hist = []
+        ma_run_sum = 0.0
+        ma_val = closes[0]
 
         trade_dir = 0
         entry_bar = 0
@@ -687,7 +670,6 @@ def fetch_renko_kama_engine(cfg: dict):
         for i in range(n):
             o_bar, h_bar, l_bar, c_bar = opens[i], highs[i], lows[i], closes[i]
             t_ms = bar_times[i]
-            ma_val = ma_arr[i]
 
             while d_ptr < len(daily_atr_map) and daily_atr_map[d_ptr][0] <= t_ms:
                 cur_macro_atr = daily_atr_map[d_ptr][1]
@@ -730,6 +712,19 @@ def fetch_renko_kama_engine(cfg: dict):
                     brick_dir = -1
 
             r_close = brick_top if brick_dir == 1 else brick_bot
+
+            # Macro MA computation on selected source (Adaptive Price / rClose OR Candle Close)
+            m_src = r_close if ma_src_lbl == SRC_LABELS[0] else c_bar
+            ma_src_hist.append(m_src)
+            if ma_is_ema:
+                ma_val = m_src if i == 0 else (m_src * ma_k + ma_val * (1.0 - ma_k))
+            else:
+                ma_run_sum += m_src
+                if i >= ma_len:
+                    ma_run_sum -= ma_src_hist[i - ma_len]
+                    ma_val = ma_run_sum / float(ma_len)
+                else:
+                    ma_val = ma_run_sum / float(i + 1)
 
             band_dist = box_size * st_factor
             raw_sup = r_close - band_dist
@@ -841,7 +836,6 @@ def fetch_renko_kama_engine(cfg: dict):
                     cur_tr["live_pts"] = round((c_bar - entry_price) if trade_dir == 1 else (entry_price - c_bar), 1)
                     cur_tr["weighted_pts"] = round(cur_tr["live_pts"] * cur_tr["lot_mult"], 1)
 
-                # Safe exit if trend reverses while opposite entry is blocked by Macro Filter
                 if trade_dir == 1 and raw_flip_sell and (not ma_bear_ok):
                     if trade_records and "ACTIVE" in trade_records[-1]["status"]:
                         prev_tr = trade_records[-1]
@@ -1205,7 +1199,6 @@ def build_quant_svg_chart(rk: dict, live_px: float, active_tr: dict, use_tpsl: b
     base_min, base_max = min(all_y), max(all_y)
     base_span = max(50.0, base_max - base_min)
 
-    # Include Macro line in y-scale only if close enough so chart never gets squished
     ma_vals = [p["ma"] for p in pts if "ma" in p]
     show_ma_on_chart = False
     if use_macro_ma and ma_vals:
@@ -1477,7 +1470,7 @@ def background_worker(eng, worker_id):
         time.sleep(1.5)
 
 @st.cache_resource
-def get_master_engine_v28_3():
+def get_master_engine_v28_4():
     wid = int(time.time() * 1000)
     eng = {
         "worker_id": wid, "px": 0.0, "last_update": "--:--:--",
@@ -1507,6 +1500,7 @@ def get_master_engine_v28_3():
             "use_macro_ma": True,
             "macro_ma_len": 200,
             "macro_ma_type": MACRO_TYPE_LABELS[0],
+            "macro_ma_src": SRC_LABELS[1],
             "use_tpsl_engine": True,
             "tp1_bricks": 0.5,
             "tp2_bricks": 2.2,
@@ -1534,7 +1528,7 @@ def get_master_engine_v28_3():
     threading.Thread(target=background_worker, args=(eng, wid), daemon=True).start()
     return eng
 
-eng = get_master_engine_v28_3()
+eng = get_master_engine_v28_4()
 
 try:
     if "GEMINI_API_KEY" in st.secrets:
@@ -1546,7 +1540,7 @@ if "last_played_sound_id" not in st.session_state:
     st.session_state["last_played_sound_id"] = 0.0
 
 # ============================================================================
-# COLLAPSED SIDEBAR (100% STEALTH LABELS + NEW MACRO TREND FILTER)
+# COLLAPSED SIDEBAR (100% STEALTH LABELS + MACRO FILTER SOURCE SELECTOR)
 # ============================================================================
 with st.sidebar:
     st.markdown("### ⚙️ सिस्टम पैरामीटर्स")
@@ -1565,6 +1559,8 @@ with st.sidebar:
     eng["cfg"]["macro_ma_len"] = int(st.number_input("मैक्रो फ़िल्टर पीरियड", min_value=10, max_value=500, value=int(eng["cfg"]["macro_ma_len"]), step=10))
     m_type_idx = 0 if eng["cfg"]["macro_ma_type"] == MACRO_TYPE_LABELS[0] else 1
     eng["cfg"]["macro_ma_type"] = st.selectbox("मैक्रो फ़िल्टर टाइप", MACRO_TYPE_LABELS, index=m_type_idx)
+    m_src_idx = 0 if eng["cfg"].get("macro_ma_src", SRC_LABELS[1]) == SRC_LABELS[0] else 1
+    eng["cfg"]["macro_ma_src"] = st.selectbox("मैक्रो फ़िल्टर सोर्स", SRC_LABELS, index=m_src_idx)
     k_idx = 0 if eng["cfg"]["kama_src_type"] == SRC_LABELS[0] else 1
     eng["cfg"]["kama_src_type"] = st.selectbox("फ़िल्टर सोर्स", SRC_LABELS, index=k_idx)
     eng["cfg"]["kama_len"] = int(st.number_input("फ़िल्टर पीरियड", min_value=5, max_value=100, value=int(eng["cfg"]["kama_len"])))
@@ -1833,7 +1829,7 @@ def render_live_dashboard():
             "<div>"
             "<div class='top-bar'>"
             "<div style='flex:1; min-width:0;'>"
-            f"<div class='top-title'>⚡ PRO QUANT V28.3 — ALGO DESK [{tf_lbl}]</div>"
+            f"<div class='top-title'>⚡ PRO QUANT V28.4 — ALGO DESK [{tf_lbl}]</div>"
             f"<div class='top-sub'>📐 Unit: <b style='color:#facc15;'>${box_sz:.1f}</b> | 📊 Mode: <b>{mode_lbl}</b> | 🛡️ Macro: <b style='color:{macro_zone_col};'>{macro_zone_txt}</b> | 🎯 Win Rate: <b style='color:{wr_col};'>{wr_val:.1f}% ({wins_v}W/{losses_v}L)</b> | 💰 Net Profit: <b style='color:{net_col};'>{net_p:+.1f} Pts</b></div>"
             "</div>"
             "<div class='top-price-box'>"
@@ -1862,7 +1858,7 @@ def render_live_dashboard():
     else:
         err_msg = (" (" + str(eng["last_err"]) + ")") if eng.get("last_err") else ""
         tf_wait = eng["cfg"].get("timeframe", "5m")
-        st.warning(f"⏳ PRO QUANT V28.3 [{tf_wait}] डेटा लोड हो रहा है... कृपया 2–3 सेकंड प्रतीक्षा करें।{err_msg}")
+        st.warning(f"⏳ PRO QUANT V28.4 [{tf_wait}] डेटा लोड हो रहा है... कृपया 2–3 सेकंड प्रतीक्षा करें।{err_msg}")
 
 if hasattr(st, "fragment"):
     @st.fragment(run_every=2)
